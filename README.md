@@ -42,7 +42,9 @@ On Windows, use `go build -ldflags "-H=windowsgui"` to start it without a consol
 
 ## First start
 
-Press `o` to open the address bar, type `:filters` and press Enter. This downloads the block list. Reload the page and ads are blocked from then on. Run it again whenever you want a newer list.
+There is nothing to set up. Dolphin downloads its block list the first time it starts and gets a new one every week. Ads in YouTube videos are blocked too.
+
+To get a new list right away, press `o` to open the address bar, type `:filters` and press Enter.
 
 ## Keys
 
@@ -82,7 +84,7 @@ These work everywhere:
 | `/words` | Finds the words on the page |
 | `:b name` | Bookmarks the page as `name` |
 | `name` | Opens that bookmark |
-| `:filters` | Downloads the block lists |
+| `:filters` | Downloads the block lists now |
 
 ## Config
 
@@ -123,7 +125,7 @@ save_history = yes
 # Default: yes
 https_only = no
 
-# Block ads and trackers: yes or no.
+# Block ads and trackers, also in YouTube videos: yes or no.
 # Default: yes
 adblock = yes
 
@@ -135,9 +137,9 @@ cookies = persistent
 
 # The lines below have no "=" and can be used as many times as you like.
 
-# Block lists to use instead of the built-in one. Type :filters after a change.
+# Block lists to use instead of the built-in one, which is HaGeZi Pro++.
 # Works with hosts files and with lists of ||example.com^ lines.
-blocklist https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.plus.txt
+# blocklist https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
 
 # Do not block anything on this site.
 # allow_ads example.com

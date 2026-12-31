@@ -121,6 +121,9 @@ func (d *Dolphin) Run() {
 
 func (d *Dolphin) handleReady() {
 	d.newTab()
+	if filtersAreOld(d.cove.FiltersDir(), d.tide) {
+		d.updateFilters()
+	}
 	if d.startURL != "" {
 		d.handleSubmitURL(d.startURL)
 		return
@@ -170,6 +173,7 @@ func (d *Dolphin) updateFilters() {
 		return
 	}
 	d.updating = true
+	d.showTitle()
 	d.pod.ShowMessage("Downloading the block list", false)
 
 	go func() {
@@ -190,6 +194,7 @@ func (d *Dolphin) useFilters(skimmer *Skimmer, domains []string, problem error) 
 		if ok {
 			d.blocked = len(domains)
 		}
+		d.showTitle()
 		switch {
 		case problem != nil:
 			d.pod.ShowMessage(problem.Error(), true)
@@ -388,7 +393,7 @@ func (d *Dolphin) showURL() {
 
 func (d *Dolphin) showTitle() {
 	title := d.tabs[d.activeTab].title
-	if title == "" && d.tide.Adblock && d.blocked == 0 {
+	if title == "" && d.tide.Adblock && d.blocked == 0 && !d.updating {
 		d.pod.SetTitle("Dolphin — not blocking ads yet, type :filters to download the block list")
 		return
 	}

@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	defaultList = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+	defaultList = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.plus.txt"
 	maxListSize = 64 << 20
+	maxListAge  = 7 * 24 * time.Hour
 )
 
 //go:embed youtube.js
@@ -177,6 +178,13 @@ func isDomain(host string) bool {
 func listFile(dir, list string) string {
 	sum := sha256.Sum256([]byte(list))
 	return filepath.Join(dir, fmt.Sprintf("%x.txt", sum[:8]))
+}
+
+func filtersAreOld(dir string, tide Tide) bool {
+	return tide.Adblock && slices.ContainsFunc(tide.lists(), func(list string) bool {
+		info, err := os.Stat(listFile(dir, list))
+		return err != nil || time.Since(info.ModTime()) > maxListAge
+	})
 }
 
 func UpdateFilters(dir string, tide Tide) error {
