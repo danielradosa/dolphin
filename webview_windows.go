@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"time"
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
@@ -117,6 +118,7 @@ type winTab struct {
 	opening   string
 	waiting   string
 	upgrades  int
+	diedAt    time.Time
 	keyPrefix string
 	handlers  []*comHandler
 }
@@ -164,12 +166,19 @@ func (t *winTab) readMode(done func(mode string)) {
 			}
 		})
 	}
-	script, _ := windows.UTF16PtrFromString(askMode)
+	t.run(askMode, t.modeRead)
+}
+
+func (t *winTab) run(script string, done *comHandler) {
+	source, err := windows.UTF16PtrFromString(script)
+	if err != nil {
+		return
+	}
 	view := (*comObject)(unsafe.Pointer(t.view))
 	view.vtbl[viewExecuteScript].Call(
 		uintptr(unsafe.Pointer(view)),
-		uintptr(unsafe.Pointer(script)),
-		uintptr(unsafe.Pointer(t.modeRead)),
+		uintptr(unsafe.Pointer(source)),
+		uintptr(unsafe.Pointer(done)),
 	)
 }
 

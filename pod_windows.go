@@ -100,6 +100,7 @@ const (
 	statusInterval			= 200
 	modeChecks    			= 3
 	messageTime   			= 8 * time.Second
+	crashLoopTime 			= 10 * time.Second
 	maxUpgrades    			= 5
 )
 
@@ -283,7 +284,7 @@ func (p *winPod) layout() {
 	moveWindow.Call(p.urlEdit, uintptr(address.left+inset), uintptr(top), uintptr(width), uintptr(height), 1)
 
 	if p.active != nil && p.active.ready {
-		p.active.browser.SetSize(edge.Rect{Top: page.top, Right: page.right, Bottom: page.bottom})
+		_ = p.active.browser.GetController().PutBounds(edge.Rect{Top: page.top, Right: page.right, Bottom: page.bottom})
 	}
 }
 
@@ -445,8 +446,15 @@ func (p *winPod) runQueue() {
 
 func (p *winPod) addTab() *winTab {
 	p.lastTab++
-	t := &winTab{id: p.lastTab, browser: edge.NewChromium()}
+	t := &winTab{id: p.lastTab}
 	t.keyPrefix = "https://dolphin.invalid/" + strings.ToLower(rand.Text()) + "/"
+	p.newBrowser(t)
+	p.tabs[t.id] = t
+	return t
+}
+
+func (p *winPod) newBrowser(t *winTab) {
+	t.browser = edge.NewChromium()
 	t.browser.DataPath = p.opts.DataDir
 	t.browser.AdditionalBrowserArgs = browserArgs
 	t.browser.AcceleratorKeyCallback = func(key uint) bool { return p.shortcut(uintptr(key), true) }
@@ -457,13 +465,43 @@ func (p *winPod) addTab() *winTab {
 		p.whistles.OnLoadingChange(t.id, false)
 		p.reportURL(t)
 	}
-	p.tabs[t.id] = t
-	return t
+	t.browser.ProcessFailedCallback = func(_ *edge.ICoreWebView2, args *edge.ICoreWebView2ProcessFailedEventArgs) {
+		if kind, err := args.GetProcessFailedKind(); err == nil && kind == edge.COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+			p.engineDied(t)
+		}
+	}
+}
+
+func (p *winPod) engineDied(t *winTab) {
+	t.ready, t.blocking, t.popup = false, false, nil
+	t.waiting, t.url = t.url, ""
+	if time.Since(t.diedAt) < crashLoopTime {
+		t.waiting = ""
+	}
+	t.diedAt = time.Now()
+	p.whistles.OnLoadingChange(t.id, false)
+	p.later(func() {
+		if p.tabs[t.id] != t {
+			return
+		}
+		t.view = nil
+		p.newBrowser(t)
+		p.createController(t)
+		if t == p.active {
+			p.ShowMessage("The web engine stopped, so your tabs were reopened", true)
+		}
+	})
 }
 
 func (p *winPod) createTab(from *popup) *winTab {
 	t := p.addTab()
 	t.popup = from
+	p.createController(t)
+	return t
+}
+
+func (p *winPod) createController(t *winTab) {
+	from := t.popup
 	created := t.newHandler(func(result uintptr, controller *comObject) {
 		if int32(result) < 0 || p.closed || p.tabs[t.id] != t {
 			if controller != nil {
@@ -487,7 +525,6 @@ func (p *winPod) createTab(from *popup) *winTab {
 	if int32(result) < 0 {
 		p.later(func() { created.invoke(result, nil) })
 	}
-	return t
 }
 
 func (p *winPod) setUp(t *winTab) {
@@ -530,7 +567,11 @@ func (p *winPod) setUp(t *winTab) {
 		return
 	}
 	send := fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window)), () => {}, %s", t.keyPrefix, exposeMode)
-	t.addScript(p.opts.KeyScript(send), func() { p.finishSetUp(t) })
+	t.addScript(p.opts.KeyScript(send), func() {
+		if t.view == view {
+			p.finishSetUp(t)
+		}
+	})
 }
 
 func (p *winPod) finishSetUp(t *winTab) {
@@ -931,7 +972,7 @@ func (p *winPod) takeFocus() {
 
 func (p *winPod) eval(script string) {
 	if p.active != nil && p.active.ready {
-		p.active.browser.Eval(script)
+		p.active.run(script, nil)
 		p.focusPage()
 	}
 }
