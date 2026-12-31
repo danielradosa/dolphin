@@ -31,7 +31,7 @@ typedef struct {
 	int id;
 	WebKitWebView *web;
 	char *pageURL;
-	gboolean showingError, opening;
+	gboolean showingError;
 	guint status;
 	guint shownStatus;
 	int upgrades;
@@ -63,10 +63,11 @@ static struct {
 	guint nextRule;
 	gboolean filterFailed;
 	FiltersDone filtersDone;
-	gboolean ready, editing, typing, submitting, settingText, saveHistory;
+	gboolean ready, closing, editing, typing, submitting, settingText, saveHistory;
 } pod;
 
 static void showProblem(Tab *tab, char *kind, const char *detail, const char *url, gboolean needsHTTP);
+static void upgrade(Tab *tab, const char *url);
 
 static char *chars(const char *s) {
 	return (char *)(s ? s : "");
@@ -78,6 +79,9 @@ static Tab *tabWithID(int id) {
 
 static gboolean runTask(gpointer data) {
 	Task *task = data;
+	if (pod.closing) {
+		return G_SOURCE_REMOVE;
+	}
 	if (task->url) {
 		Tab *tab = tabWithID(task->tab);
 		if (tab) {
@@ -418,8 +422,10 @@ static void layoutStrip(GtkWidget *strip, int width, int height, int baseline) {
 
 static gboolean windowClosed(GtkWindow *window, gpointer data) {
 	pod.ready = FALSE;
+	pod.closing = TRUE;
+	gtk_widget_set_visible(pod.window, FALSE);
 	g_main_loop_quit(pod.loop);
-	return FALSE;
+	return TRUE;
 }
 
 static void buildLine(void) {
@@ -550,12 +556,10 @@ static void loadChanged(WebKitWebView *web, WebKitLoadEvent event, gpointer data
 	switch (event) {
 		case WEBKIT_LOAD_STARTED:
 			tab->status = 0;
-			tab->opening = TRUE;
 			break;
 		case WEBKIT_LOAD_REDIRECTED:
 			break;
 		case WEBKIT_LOAD_COMMITTED:
-			tab->opening = FALSE;
 			tab->shownStatus = tab->showingError ? 0 : tab->status;
 			tab->showingError = FALSE;
 			setPageURL(tab, webkit_web_view_get_uri(web));
@@ -563,7 +567,6 @@ static void loadChanged(WebKitWebView *web, WebKitLoadEvent event, gpointer data
 			showPageURL(tab);
 			break;
 		case WEBKIT_LOAD_FINISHED:
-			tab->opening = FALSE;
 			if (tab->shownStatus >= firstErrorStatus) {
 				webkit_web_view_evaluate_javascript(web,
 					"!document.scripts.length && !document.body?.textContent.trim() && "
@@ -631,8 +634,17 @@ static char *problemKind(GError *error) {
 	}
 }
 
+static gboolean mustUpgrade(const char *url) {
+	return g_ascii_strncasecmp(url, "http://", 7) == 0 && podRequiresHTTPS(chars(url));
+}
+
 static gboolean loadFailed(WebKitWebView *web, WebKitLoadEvent event, char *url, GError *error, gpointer data) {
 	Tab *tab = data;
+	gboolean refused = g_error_matches(error, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE);
+	if (refused && mustUpgrade(url)) {
+		upgrade(tab, url);
+		return TRUE;
+	}
 	if (tab->showingError || isSilent(error)) {
 		showPageURL(tab);
 		return TRUE;
@@ -690,9 +702,9 @@ static void upgrade(Tab *tab, const char *url) {
 	g_free(secure);
 }
 
-static gboolean mayMoveTab(Tab *tab, WebKitNavigationAction *action) {
-	return webkit_navigation_action_is_user_gesture(action) ||
-		(tab->opening && webkit_navigation_action_is_redirect(action));
+static gboolean isClickedLink(WebKitNavigationAction *action) {
+	return webkit_navigation_action_is_user_gesture(action) && !webkit_navigation_action_is_redirect(action) &&
+		webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED;
 }
 
 static gboolean decideNavigation(Tab *tab, WebKitPolicyDecision *decision) {
@@ -711,8 +723,7 @@ static gboolean decideNavigation(Tab *tab, WebKitPolicyDecision *decision) {
 
 	gboolean wantsNewTab = webkit_navigation_action_get_mouse_button(action) == GDK_BUTTON_MIDDLE ||
 		(webkit_navigation_action_get_modifiers(action) & GDK_CONTROL_MASK);
-	if (wantsNewTab && webkit_navigation_action_is_user_gesture(action) &&
-	    webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED) {
+	if (wantsNewTab && isClickedLink(action)) {
 		webkit_policy_decision_ignore(decision);
 		int opened = podNewTab();
 		podTabEvent("opened_in_background", opened);
@@ -720,9 +731,9 @@ static gboolean decideNavigation(Tab *tab, WebKitPolicyDecision *decision) {
 		return TRUE;
 	}
 
-	if (g_ascii_strncasecmp(url, "http://", 7) == 0 && podRequiresHTTPS(chars(url))) {
+	if (mustUpgrade(url)) {
 		webkit_policy_decision_ignore(decision);
-		if (mayMoveTab(tab, action)) {
+		if (isClickedLink(action)) {
 			upgrade(tab, url);
 		}
 		return TRUE;
@@ -884,11 +895,15 @@ static void ownPageRequested(WebKitURISchemeRequest *request, gpointer data) {
 	free(html);
 }
 
+static void oldFilterRemoved(GObject *store, GAsyncResult *result, gpointer data) {
+	webkit_user_content_filter_store_remove_finish(WEBKIT_USER_CONTENT_FILTER_STORE(store), result, NULL);
+}
+
 static void oldFiltersListed(GObject *store, GAsyncResult *result, gpointer data) {
 	char **names = webkit_user_content_filter_store_fetch_identifiers_finish(WEBKIT_USER_CONTENT_FILTER_STORE(store), result);
 	for (char **name = names; name && *name; name++) {
 		if (!g_str_has_prefix(*name, pod.filterID)) {
-			webkit_user_content_filter_store_remove(WEBKIT_USER_CONTENT_FILTER_STORE(store), *name, NULL, NULL, NULL);
+			webkit_user_content_filter_store_remove(WEBKIT_USER_CONTENT_FILTER_STORE(store), *name, NULL, oldFilterRemoved, NULL);
 		}
 	}
 	g_strfreev(names);
@@ -1015,14 +1030,19 @@ static gboolean start(gpointer data) {
 	return G_SOURCE_REMOVE;
 }
 
+static WebKitNetworkSession *savedSession(const char *dataDir) {
+	char *cache = g_build_filename(dataDir, "cache", NULL);
+	WebKitNetworkSession *session = webkit_network_session_new(dataDir, cache);
+	g_free(cache);
+	return session;
+}
+
 static void openSession(const char *dataDir, const char *cookies) {
 	char *saved = g_build_filename(dataDir, "cookies.sqlite", NULL);
 	if (g_str_equal(cookies, "persistent")) {
-		char *cache = g_build_filename(dataDir, "cache", NULL);
-		pod.session = webkit_network_session_new(dataDir, cache);
+		pod.session = savedSession(dataDir);
 		webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(pod.session), saved,
 		                                             WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
-		g_free(cache);
 	} else {
 		pod.session = webkit_network_session_new_ephemeral();
 		for (const char **end = (const char *[]){"", "-wal", "-shm", NULL}; *end; end++) {
@@ -1049,10 +1069,10 @@ static gboolean stopWaiting(gpointer data) {
 	return G_SOURCE_CONTINUE;
 }
 
-static void wipeVisitedSites(void) {
+static void wipeVisitedSites(WebKitNetworkSession *session) {
 	GMainLoop *wait = g_main_loop_new(NULL, FALSE);
 	guint timer = g_timeout_add(wipeTimeout, stopWaiting, wait);
-	webkit_website_data_manager_clear(webkit_network_session_get_website_data_manager(pod.session),
+	webkit_website_data_manager_clear(webkit_network_session_get_website_data_manager(session),
 	                                  WEBKIT_WEBSITE_DATA_ITP | WEBKIT_WEBSITE_DATA_HSTS_CACHE, 0, NULL, wiped,
 	                                  g_main_loop_ref(wait));
 	g_main_loop_run(wait);
@@ -1076,11 +1096,13 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory) {
 	useColors();
 	g_signal_connect(gtk_settings_get_default(), "notify::" PREFERS_DARK, G_CALLBACK(useColors), NULL);
 
-	openSession(dataDir, cookies);
 	pod.saveHistory = saveHistory;
 	if (!saveHistory) {
-		wipeVisitedSites();
+		WebKitNetworkSession *saved = savedSession(dataDir);
+		wipeVisitedSites(saved);
+		g_object_unref(saved);
 	}
+	openSession(dataDir, cookies);
 	webkit_web_context_register_uri_scheme(webkit_web_context_get_default(), "dolphin", ownPageRequested, NULL, NULL);
 	pod.settings = webkit_settings_new();
 	webkit_settings_set_enable_back_forward_navigation_gestures(pod.settings, TRUE);
@@ -1119,7 +1141,7 @@ void podRun(void) {
 	g_idle_add(start, NULL);
 	g_main_loop_run(pod.loop);
 	if (!pod.saveHistory) {
-		wipeVisitedSites();
+		wipeVisitedSites(pod.session);
 	}
 }
 
@@ -1202,7 +1224,7 @@ bool podLoadURL(const char *url) {
 	}
 	pod.active->showingError = FALSE;
 	pod.active->upgrades = 0;
-	if (g_ascii_strncasecmp(url, "http://", 7) == 0 && podRequiresHTTPS(chars(url))) {
+	if (mustUpgrade(url)) {
 		upgrade(pod.active, url);
 	} else {
 		webkit_web_view_load_uri(pod.active->web, url);
