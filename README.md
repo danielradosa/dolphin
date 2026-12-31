@@ -73,6 +73,8 @@ These work everywhere:
 | `Ctrl+Tab` | `Ctrl+Tab` | Next tab, add `Shift` for the previous one |
 | `Cmd+R` | `Ctrl+R` | Reload |
 | `Cmd+F` | `Ctrl+F` | Find on the page |
+| `Fn+Ctrl+F` | | Fill the screen with the window |
+| `Fn+Ctrl+C` | | Center the window |
 
 ## Address bar
 

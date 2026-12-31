@@ -209,6 +209,13 @@ static int tabNumberOf(NSEvent *event) {
 	}
 }
 
+static BOOL isFnControl(NSEvent *event, unsigned short key) {
+	NSEventModifierFlags modifiers = NSEventModifierFlagCommand | NSEventModifierFlagShift |
+		NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagFunction;
+	return event.type == NSEventTypeKeyDown && event.keyCode == key &&
+		(event.modifierFlags & modifiers) == (NSEventModifierFlagFunction | NSEventModifierFlagControl);
+}
+
 static char *problemKind(NSError *error) {
 	if ([error.domain isEqualToString:NSURLErrorDomain]) {
 		switch (error.code) {
@@ -302,11 +309,36 @@ static void wipeSavedCookies(void) {
 	[self add:@"Find" action:@"find" key:@"f" with:command to:page];
 	[self add:@"Find Next" action:@"find_next" key:@"g" with:command to:page];
 
+	NSMenu *window = [[NSMenu alloc] initWithTitle:@"Window"];
+	[window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+	[window addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
+
 	NSMenu *bar = [NSMenu new];
-	for (NSMenu *menu in @[ app, edit, page, tabs ]) {
+	for (NSMenu *menu in @[ app, edit, page, tabs, window ]) {
 		[bar addItemWithTitle:menu.title action:nil keyEquivalent:@""].submenu = menu;
 	}
 	NSApp.mainMenu = bar;
+	NSApp.windowsMenu = window;
+}
+
+- (BOOL)moveWindowFor:(NSEvent *)event {
+	BOOL fills = isFnControl(event, kVK_ANSI_F), centers = isFnControl(event, kVK_ANSI_C);
+	BOOL movable = self.window.isKeyWindow && !(self.window.styleMask & NSWindowStyleMaskFullScreen);
+	if (!(fills || centers) || !movable) {
+		return NO;
+	}
+	if ([NSApp.mainMenu performKeyEquivalent:event]) {
+		return YES;
+	}
+	NSRect screen = self.window.screen.visibleFrame, frame = self.window.frame;
+	if (fills) {
+		frame = screen;
+	} else {
+		frame.origin.x = round(NSMidX(screen) - frame.size.width / 2);
+		frame.origin.y = round(NSMidY(screen) - frame.size.height / 2);
+	}
+	[self.window setFrame:frame display:YES animate:YES];
+	return YES;
 }
 
 - (void)add:(NSString *)title
@@ -346,6 +378,9 @@ static void wipeSavedCookies(void) {
 	[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskLeftMouseDown
 	                                      handler:^NSEvent *(NSEvent *event) {
 		[self clearMessage];
+		if ([self moveWindowFor:event]) {
+			return nil;
+		}
 		int number = tabNumberOf(event);
 		if (number > 0) {
 			[self runActionNamed:[NSString stringWithFormat:@"tab_%d", number]];
