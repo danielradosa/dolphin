@@ -100,15 +100,16 @@ func (w *popup) finish() {
 }
 
 type winTab struct {
-	id       int
-	browser  *edge.Chromium
-	view     *edge.ICoreWebView2
-	popup    *popup
-	ready    bool
-	url      string
-	waiting  string
-	upgrades int
-	handlers []*comHandler
+	id        int
+	browser   *edge.Chromium
+	view      *edge.ICoreWebView2
+	popup     *popup
+	ready     bool
+	url       string
+	waiting   string
+	upgrades  int
+	keyPrefix string
+	handlers  []*comHandler
 }
 
 func (t *winTab) newHandler(invoke func(result uintptr, object *comObject)) *comHandler {

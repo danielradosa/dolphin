@@ -8,9 +8,11 @@ import (
 )
 
 type Tab struct {
-	id    int
-	url   string
-	title string
+	id       int
+	url      string
+	title    string
+	lastFind string
+	findHost string
 }
 
 type Dolphin struct {
@@ -22,7 +24,6 @@ type Dolphin struct {
 	tabs       []*Tab
 	activeTab  int
 	closedURLs []string
-	lastFind   string
 }
 
 func openConfig() (Cove, Tide, error) {
@@ -131,12 +132,14 @@ func (d *Dolphin) handleSubmitURL(input string) {
 }
 
 func (d *Dolphin) find(text string) {
+	tab := d.tabs[d.activeTab]
+	host := hostOf(tab.url)
 	if text != "" {
-		d.lastFind = text
+		tab.lastFind, tab.findHost = text, host
 	}
 	d.showURL()
-	if d.lastFind != "" {
-		d.pod.Find(d.lastFind)
+	if tab.lastFind != "" && tab.findHost == host {
+		d.pod.Find(tab.lastFind)
 	}
 }
 

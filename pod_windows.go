@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unsafe"
@@ -189,7 +190,6 @@ type winPod struct {
 	picked      int
 	stripShown  bool
 	queue       []func()
-	keyPrefix   string
 	ready       bool
 	closed      bool
 }
@@ -242,8 +242,6 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		opts:     opts,
 		whistles: w,
 		tabs:     make(map[int]*winTab),
-
-		keyPrefix: "https://dolphin.invalid/" + strings.ToLower(rand.Text()) + "/",
 	}
 	p.createToolbar(hInstance)
 	p.createTabStrip(hInstance)
@@ -467,6 +465,7 @@ func (p *winPod) runQueue() {
 func (p *winPod) addTab() *winTab {
 	p.lastTab++
 	t := &winTab{id: p.lastTab, browser: edge.NewChromium()}
+	t.keyPrefix = "https://dolphin.invalid/" + strings.ToLower(rand.Text()) + "/"
 	t.browser.DataPath = p.opts.DataDir
 	t.browser.AdditionalBrowserArgs = browserArgs
 	t.browser.AcceleratorKeyCallback = func(key uint) bool { return p.shortcut(uintptr(key), true) }
@@ -546,7 +545,7 @@ func (p *winPod) setUp(t *winTab) {
 		p.finishSetUp(t)
 		return
 	}
-	send := fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window))", p.keyPrefix)
+	send := fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window))", t.keyPrefix)
 	t.addScript(p.opts.KeyScript(send), func() { p.finishSetUp(t) })
 }
 
@@ -582,18 +581,20 @@ func (p *winPod) openPopup(from *winTab, args *comObject) {
 	self := uintptr(unsafe.Pointer(args))
 	args.vtbl[newWindowPutHandled].Call(self, 1)
 
-	if action, ok := strings.CutPrefix(args.text(newWindowGetURL), p.keyPrefix); ok {
-		if from == p.active {
-			p.later(func() { p.whistles.OnAction(action) })
-		}
+	var userInitiated int32
+	args.vtbl[newWindowIsUserInitiated].Call(self, uintptr(unsafe.Pointer(&userInitiated)))
+	if userInitiated == 0 {
+		return
+	}
+	if action, ok := strings.CutPrefix(args.text(newWindowGetURL), from.keyPrefix); ok {
+		p.later(func() {
+			if from == p.active && slices.Contains(bindable, action) {
+				p.whistles.OnAction(action)
+			}
+		})
 		return
 	}
 
-	var clicked int32
-	args.vtbl[newWindowIsUserInitiated].Call(self, uintptr(unsafe.Pointer(&clicked)))
-	if clicked == 0 {
-		return
-	}
 	var deferral *comObject
 	args.vtbl[newWindowGetDeferral].Call(self, uintptr(unsafe.Pointer(&deferral)))
 	if deferral == nil {
