@@ -55,7 +55,7 @@ func (t Tide) KeyScript(send string) string {
 }
 
 const keyScript = `"use strict";
-(send => {
+((send, report, expose) => {
   const keys = new Map(Object.entries(KEYS));
   const letters = "asdfghjkl";
   const scrollStep = 80;
@@ -73,6 +73,21 @@ const keyScript = `"use strict";
   const isEditable = el => el instanceof HTMLElement && (
     el.isContentEditable || el.localName === "textarea" || el.localName === "select" ||
     (el.localName === "input" && !buttonTypes.includes(el.type)));
+
+  const currentMode = () => {
+    if (hints) return "hints";
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    if (el?.localName === "iframe" || el?.localName === "frame") return "";
+    return isEditable(el) ? "typing" : "keys";
+  };
+
+  const reportMode = () => {
+    setTimeout(() => {
+      const mode = document.hasFocus() ? currentMode() : "";
+      if (mode) report(mode);
+    }, 0);
+  };
 
   const visibleSpot = el => {
     for (const box of el.getClientRects()) {
@@ -101,6 +116,7 @@ const keyScript = `"use strict";
   const closeHints = () => {
     hints.host.remove();
     hints = null;
+    reportMode();
   };
 
   const showHints = inNewTab => {
@@ -123,13 +139,14 @@ const keyScript = `"use strict";
       hint.tag.textContent = hint.label;
       Object.assign(hint.tag.style, {
         position: "absolute", left: hint.spot.left + "px", top: hint.spot.top + "px",
-        padding: "1px 4px", border: "1px solid #7a6200", borderRadius: "3px",
-        background: "#ffe066", color: "#1a1a1a", font: "bold 12px/1.2 ui-monospace, Consolas, monospace"
+        padding: "1px 4px", border: "1px solid #ffffff", outline: "1px solid #1f1f1f",
+        background: "#1f1f1f", color: "#ffffff", font: "500 11px/1.2 system-ui, sans-serif"
       });
       root.append(hint.tag);
     });
     document.documentElement.append(host);
     hints = { host, found, inNewTab, typed: "" };
+    reportMode();
   };
 
   const follow = (el, inNewTab) => {
@@ -215,5 +232,15 @@ const keyScript = `"use strict";
   addEventListener("scroll", () => {
     if (hints) closeHints();
   }, true);
+
+  addEventListener("focus", reportMode, true);
+  addEventListener("blur", reportMode, true);
+  expose(currentMode);
+
+  if (location.href === "about:blank" && window === top && !opener) {
+    addEventListener("DOMContentLoaded", () => {
+      document.documentElement.style.cssText = "color-scheme:light dark;background:light-dark(#ffffff,#1c1c1c)";
+    });
+  }
 })(SEND);
 `

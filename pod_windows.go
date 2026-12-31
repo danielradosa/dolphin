@@ -24,9 +24,6 @@ var (
 	createFontW  									= gdi32.NewProc("CreateFontW")
 	deleteObject 									= gdi32.NewProc("DeleteObject")
 
-	comctl32                      = windows.NewLazySystemDLL("comctl32.dll")
-	initCommonControlsEx          = comctl32.NewProc("InitCommonControlsEx")
-
 	user32                        = windows.NewLazySystemDLL("user32.dll")
 	registerClassExW              = user32.NewProc("RegisterClassExW")
 	createWindowExW               = user32.NewProc("CreateWindowExW")
@@ -45,7 +42,9 @@ var (
 	sendMessageW                  = user32.NewProc("SendMessageW")
 	getKeyState                   = user32.NewProc("GetKeyState")
 	getAsyncKeyState              = user32.NewProc("GetAsyncKeyState")
-	getFocus                      = user32.NewProc("GetFocus")
+	getForegroundWindow           = user32.NewProc("GetForegroundWindow")
+	getLastInputInfo              = user32.NewProc("GetLastInputInfo")
+	setTimer                      = user32.NewProc("SetTimer")
 	setFocus                      = user32.NewProc("SetFocus")
 	postMessageW                  = user32.NewProc("PostMessageW")
 	destroyWindow                 = user32.NewProc("DestroyWindow")
@@ -58,38 +57,30 @@ const (
 	wsOverlappedWindow 	= 0x00CF0000
 	wsClipChildren     	= 0x02000000
 	wsChild            	= 0x40000000
-	wsVisible          	= 0x10000000
-	wsExClientEdge     	= 0x00000200
 	esAutoHScroll     	= 0x0080
 
 	cwUseDefault 				= 0x80000000
 	swHide       				= 0
 	swShow       				= 5
-	colorWindow  				= 5
 	idcArrow     				= 32512
 
 	wmDestroy 					= 0x0002
 	wmMove    					= 0x0003
 	wmSize    					= 0x0005
+	wmSetFocus					= 0x0007
+	wmPaint   					= 0x000F
+	wmEraseBkgnd				= 0x0014
+	wmSettingChange			= 0x001A
 	wmSetFont 					= 0x0030
-	wmNotify  					= 0x004E
+	wmTimer   					= 0x0113
+	wmCtlColorEdit			= 0x0133
+	wmLButtonUp					= 0x0202
 	wmKeyDown 					= 0x0100
 	wmCommand 					= 0x0111
 	wmRunQueue					= 0x8000
 	emSetSel  					= 0x00B1
 	allText   					= ^uintptr(0)
-	emGetModify 				= 0x00B8
-	emSetModify 				= 0x00B9
-
-	iccTabClasses 				= 0x0008
-	tcsFocusNever 				= 0x8000
-	tcifText      				= 0x0001
-	tcmGetItemCount				= 0x1304
-	tcmDeleteItem  				= 0x1308
-	tcmGetCurSel   				= 0x130B
-	tcmSetCurSel   				= 0x130C
-	tcmSetItemW    				= 0x133D
-	tcmInsertItemW 				= 0x133E
+	enKillFocus 				= 0x0200
 
 	vkEscape  					= 0x1B
 	vkF5      					= 0x74
@@ -101,15 +92,12 @@ const (
 	vkReturn  					= 0x0D
 	vkControl 					= 0x11
 
-	idBtnBack   				= 101
-	idBtnFwd    				= 102
-	idBtnReload 				= 103
 	idURLEdit  					= 104
-	idTabs     					= 105
 
-	barHeight 					= 32
-	tabStripHeight 			= 28
-	maxTabTitle    			= 24
+	statusTimer   			= 1
+	statusInterval			= 200
+	modeChecks    			= 3
+	messageTime   			= 8 * time.Second
 	maxUpgrades    			= 5
 )
 
@@ -124,19 +112,9 @@ var browserArgs = []string{
 	"--no-default-browser-check",
 }
 
-type commonControls struct {
-	size    uint32
-	classes uint32
-}
-
-type tabItem struct {
-	mask      uint32
-	state     uint32
-	stateMask uint32
-	text      *uint16
-	textMax   int32
-	image     int32
-	param     uintptr
+type lastInput struct {
+	size uint32
+	time uint32
 }
 
 type wndClassExW struct {
@@ -174,12 +152,12 @@ type winMsg struct {
 
 type winPod struct {
 	hwnd        uintptr
-	btnBack     uintptr
-	btnFwd      uintptr
-	btnReload   uintptr
 	urlEdit     uintptr
-	tabStrip    uintptr
-	font        uintptr
+	smallFont   uintptr
+	modeFont    uintptr
+	addressFont uintptr
+	pageBrush   uintptr
+	colors      palette
 	opts        PodOptions
 	whistles    Whistles
 	environment *edge.ICoreWebView2Environment
@@ -188,8 +166,21 @@ type winPod struct {
 	active      *winTab
 	first       *winTab
 	lastTab     int
+	labels      []TabLabel
 	picked      int
 	stripShown  bool
+	mode        string
+	side        string
+	address     string
+	editing     bool
+
+	message        string
+	messageIsError bool
+	messageAt      time.Time
+
+	inputTime  uint32
+	checksLeft int
+
 	queueLock   sync.Mutex
 	queue       []func()
 	ready       bool
@@ -219,7 +210,6 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		lpfnWndProc:   windows.NewCallback(wndProc),
 		hInstance:     hInstance,
 		hCursor:       cursor,
-		hbrBackground: colorWindow + 1,
 		lpszClassName: className,
 	}
 	if atom, _, err := registerClassExW.Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {
@@ -244,64 +234,27 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		opts:     opts,
 		whistles: w,
 		tabs:     make(map[int]*winTab),
+		mode:     "Keys",
 	}
-	p.createToolbar(hInstance)
-	p.createTabStrip(hInstance)
-
+	p.createURLEdit(hInstance)
 	activePod = p
+	p.applyTheme()
 	return p, nil
 }
 
-func (p *winPod) createToolbar(hInstance uintptr) {
-	btnClass, _ := windows.UTF16PtrFromString("BUTTON")
-	editClass, _ := windows.UTF16PtrFromString("EDIT")
-	fontName, _ := windows.UTF16PtrFromString("Segoe UI")
+func (p *winPod) createURLEdit(hInstance uintptr) {
+	p.smallFont = p.createFont(12, regularWeight)
+	p.modeFont = p.createFont(12, mediumWeight)
+	p.addressFont = p.createFont(13, regularWeight)
 
-	p.font, _, _ = createFontW.Call(
-		uintptr(-p.dpiScale(15)), 0, 0, 0,
-		400, 0, 0, 0, 0, 0, 0, 0, 0,
-		uintptr(unsafe.Pointer(fontName)),
-	)
-
-	makeBtn := func(label string, id uintptr) uintptr {
-		text, _ := windows.UTF16PtrFromString(label)
-		h, _, _ := createWindowExW.Call(
-			0, uintptr(unsafe.Pointer(btnClass)), uintptr(unsafe.Pointer(text)),
-			wsChild|wsVisible,
-			0, 0, 0, 0,
-			p.hwnd, id, hInstance, 0,
-		)
-		sendMessageW.Call(h, wmSetFont, p.font, 1)
-		return h
-	}
-
-	p.btnBack = makeBtn("<", idBtnBack)
-	p.btnFwd = makeBtn(">", idBtnFwd)
-	p.btnReload = makeBtn("↻", idBtnReload)
-
-	empty, _ := windows.UTF16PtrFromString("")
+	class, _ := windows.UTF16PtrFromString("EDIT")
 	p.urlEdit, _, _ = createWindowExW.Call(
-		wsExClientEdge, uintptr(unsafe.Pointer(editClass)), uintptr(unsafe.Pointer(empty)),
-		wsChild|wsVisible|esAutoHScroll,
+		0, uintptr(unsafe.Pointer(class)), 0,
+		wsChild|esAutoHScroll,
 		0, 0, 0, 0,
 		p.hwnd, idURLEdit, hInstance, 0,
 	)
-	sendMessageW.Call(p.urlEdit, wmSetFont, p.font, 1)
-}
-
-func (p *winPod) createTabStrip(hInstance uintptr) {
-	controls := commonControls{classes: iccTabClasses}
-	controls.size = uint32(unsafe.Sizeof(controls))
-	initCommonControlsEx.Call(uintptr(unsafe.Pointer(&controls)))
-
-	class, _ := windows.UTF16PtrFromString("SysTabControl32")
-	p.tabStrip, _, _ = createWindowExW.Call(
-		0, uintptr(unsafe.Pointer(class)), 0,
-		wsChild|tcsFocusNever,
-		0, 0, 0, 0,
-		p.hwnd, idTabs, hInstance, 0,
-	)
-	sendMessageW.Call(p.tabStrip, wmSetFont, p.font, 1)
+	sendMessageW.Call(p.urlEdit, wmSetFont, p.addressFont, 1)
 }
 
 func (p *winPod) dpiScale(px int32) int32 {
@@ -316,41 +269,19 @@ func (p *winPod) dpiScale(px int32) int32 {
 }
 
 func (p *winPod) layout() {
-	var rc winRect
-	getClientRect.Call(p.hwnd, uintptr(unsafe.Pointer(&rc)))
-	width := rc.right - rc.left
-	if width == 0 {
+	_, page, line := p.areas()
+	if page.right == 0 {
 		return
 	}
-
-	pad := p.dpiScale(4)
-	btnW := p.dpiScale(32)
-	btnH := p.dpiScale(28)
-
-	x := pad
-	moveWindow.Call(p.btnBack, uintptr(x), uintptr(pad), uintptr(btnW), uintptr(btnH), 1)
-	x += btnW + pad
-	moveWindow.Call(p.btnFwd, uintptr(x), uintptr(pad), uintptr(btnW), uintptr(btnH), 1)
-	x += btnW + pad
-	moveWindow.Call(p.btnReload, uintptr(x), uintptr(pad), uintptr(btnW), uintptr(btnH), 1)
-	x += btnW + pad
-
-	urlW := width - x - pad
-	if urlW < 50 {
-		urlW = 50
-	}
-	moveWindow.Call(p.urlEdit, uintptr(x), uintptr(pad), uintptr(urlW), uintptr(btnH), 1)
-
-	stripTop := p.dpiScale(barHeight)
-	stripHeight := p.dpiScale(tabStripHeight)
-	moveWindow.Call(p.tabStrip, uintptr(pad), uintptr(stripTop), uintptr(width-2*pad), uintptr(stripHeight), 1)
+	_, address, _ := p.lineParts(line)
+	inset := p.dpiScale(edgeGap / 2)
+	height := p.dpiScale(18)
+	top := line.top + (line.bottom-line.top-height)/2
+	width := max(1, address.right-address.left-2*inset)
+	moveWindow.Call(p.urlEdit, uintptr(address.left+inset), uintptr(top), uintptr(width), uintptr(height), 1)
 
 	if p.active != nil && p.active.ready {
-		top := stripTop
-		if p.stripShown {
-			top += stripHeight
-		}
-		p.active.browser.SetSize(edge.Rect{Top: top, Right: width, Bottom: max(top, rc.bottom-rc.top)})
+		p.active.browser.SetSize(edge.Rect{Top: page.top, Right: page.right, Bottom: page.bottom})
 	}
 }
 
@@ -399,6 +330,7 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	case wmSize:
 		if activePod != nil {
 			activePod.layout()
+			activePod.repaint()
 		}
 		return 0
 	case wmMove:
@@ -406,9 +338,37 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			_ = activePod.active.browser.NotifyParentWindowPositionChanged()
 		}
 		return 0
-	case wmNotify:
-		if activePod != nil && wParam == idTabs {
-			activePod.pickTab()
+	case wmPaint:
+		if activePod != nil {
+			activePod.paint()
+			return 0
+		}
+	case wmEraseBkgnd:
+		return 1
+	case wmSettingChange:
+		if activePod != nil {
+			activePod.applyTheme()
+		}
+		return 0
+	case wmCtlColorEdit:
+		if activePod != nil {
+			setTextColor.Call(wParam, uintptr(activePod.colors.ink))
+			setBkColor.Call(wParam, uintptr(activePod.colors.page))
+			return activePod.pageBrush
+		}
+	case wmSetFocus:
+		if activePod != nil && activePod.ready {
+			activePod.takeFocus()
+		}
+		return 0
+	case wmLButtonUp:
+		if activePod != nil {
+			activePod.click(int32(int16(lParam&0xFFFF)), int32(int16(lParam>>16&0xFFFF)))
+		}
+		return 0
+	case wmTimer:
+		if activePod != nil {
+			activePod.tick()
 		}
 		return 0
 	case wmRunQueue:
@@ -417,15 +377,8 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 	case wmCommand:
-		if activePod != nil {
-			switch wParam & 0xFFFF {
-			case idBtnBack:
-				activePod.Back()
-			case idBtnFwd:
-				activePod.Forward()
-			case idBtnReload:
-				activePod.Reload()
-			}
+		if activePod != nil && wParam&0xFFFF == idURLEdit && wParam>>16&0xFFFF == enKillFocus {
+			activePod.leftURLEdit()
 		}
 		return 0
 	case wmDestroy:
@@ -437,8 +390,10 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			for _, tab := range activePod.tabs {
 				tab.browser.ShuttingDown()
 			}
-			if activePod.font != 0 {
-				deleteObject.Call(activePod.font)
+			for _, object := range []uintptr{
+				activePod.smallFont, activePod.modeFont, activePod.addressFont, activePod.pageBrush,
+			} {
+				deleteObject.Call(object)
 			}
 		}
 		postQuitMessage.Call(0)
@@ -497,6 +452,7 @@ func (p *winPod) addTab() *winTab {
 		if p.opts.Cookies == "none" {
 			t.clearCookies()
 		}
+		p.whistles.OnLoadingChange(t.id, false)
 		p.reportURL(t)
 	}
 	p.tabs[t.id] = t
@@ -550,6 +506,8 @@ func (p *winPod) setUp(t *winTab) {
 
 	t.on(viewAddNavigationStarting, func(args *comObject) { p.keepHTTPS(t, args) })
 	t.on(viewAddContentLoading, func(*comObject) {
+		p.setMode(t, "keys")
+		p.checksLeft = modeChecks
 		if isWeb(t.url) {
 			t.upgrades = 0
 		}
@@ -569,7 +527,7 @@ func (p *winPod) setUp(t *winTab) {
 		p.finishSetUp(t)
 		return
 	}
-	send := fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window))", t.keyPrefix)
+	send := fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window)), () => {}, %s", t.keyPrefix, exposeMode)
 	t.addScript(p.opts.KeyScript(send), func() { p.finishSetUp(t) })
 }
 
@@ -634,6 +592,7 @@ func (p *winPod) keepHTTPS(t *winTab, args *comObject) {
 	url := args.text(navigationGetURL)
 	t.opening = withoutFragment(url)
 	if !p.needsUpgrade(url) {
+		p.whistles.OnLoadingChange(t.id, true)
 		return
 	}
 	args.vtbl[navigationPutCancel].Call(uintptr(unsafe.Pointer(args)), 1)
@@ -644,7 +603,7 @@ func (p *winPod) keepHTTPS(t *winTab, args *comObject) {
 		if t != p.active {
 			return
 		}
-		p.SetTitle("Dolphin — only works over http, to allow it add to your config: allow_http " + withoutPort(hostOf(url)))
+		p.ShowMessage("This site only works over http. To allow it, add this to your config: allow_http "+withoutPort(hostOf(url)), true)
 		return
 	}
 	target, err := json.Marshal(toHTTPS(url))
@@ -722,13 +681,6 @@ func keyDown(key uintptr) bool {
 	return int16(state) < 0
 }
 
-func (p *winPod) pickTab() {
-	selected, _, _ := sendMessageW.Call(p.tabStrip, tcmGetCurSel, 0, 0)
-	if index := int(int32(selected)); index >= 0 && index != p.picked {
-		p.whistles.OnTabPicked(index)
-	}
-}
-
 func (p *winPod) NewTab() int {
 	if t := p.first; t != nil {
 		p.first = nil
@@ -744,7 +696,8 @@ func (p *winPod) SwitchTab(tab int) {
 	}
 	previous := p.active
 	p.active = next
-	p.stopTyping()
+	p.stopEditing()
+	p.clearMessage()
 	p.show(next)
 	if previous != nil && previous.ready {
 		_ = previous.browser.Hide()
@@ -756,8 +709,11 @@ func (p *winPod) show(t *winTab) {
 		p.layout()
 		_ = t.browser.Show()
 	}
+	if p.editing {
+		return
+	}
 	if isBlank(t.url) && isBlank(t.waiting) && t.popup == nil {
-		setFocus.Call(p.urlEdit)
+		p.edit("", true)
 		return
 	}
 	p.focusPage()
@@ -783,41 +739,95 @@ func (p *winPod) CloseTab(tab int) {
 	t.close()
 }
 
-func (p *winPod) UpdateTabs(titles []string, active int) {
-	result, _, _ := sendMessageW.Call(p.tabStrip, tcmGetItemCount, 0, 0)
-	count := int(int32(result))
-	for i, title := range titles {
-		text, _ := windows.UTF16PtrFromString(tabTitle(title))
-		item := tabItem{mask: tcifText, text: text}
-		message := uintptr(tcmSetItemW)
-		if i >= count {
-			message = tcmInsertItemW
-		}
-		sendMessageW.Call(p.tabStrip, message, uintptr(i), uintptr(unsafe.Pointer(&item)))
-	}
-	for i := count - 1; i >= len(titles); i-- {
-		sendMessageW.Call(p.tabStrip, tcmDeleteItem, uintptr(i), 0)
-	}
+func (p *winPod) UpdateTabs(labels []TabLabel, active int) {
+	p.labels = labels
 	p.picked = active
-	sendMessageW.Call(p.tabStrip, tcmSetCurSel, uintptr(active), 0)
-
-	if shown := len(titles) > 1; shown != p.stripShown {
+	if shown := len(labels) > 1; shown != p.stripShown {
 		p.stripShown = shown
-		command := uintptr(swHide)
-		if shown {
-			command = swShow
-		}
-		showWindow.Call(p.tabStrip, command)
 		p.layout()
+	}
+	p.repaint()
+}
+
+func (p *winPod) SetStatus(mode, side string) {
+	if mode != p.mode || side != p.side {
+		p.mode, p.side = mode, side
+		p.repaintLine()
 	}
 }
 
-func tabTitle(title string) string {
-	letters := []rune(strings.Join(strings.Fields(title), " "))
-	if len(letters) > maxTabTitle {
-		letters = append(letters[:maxTabTitle-1], '…')
+func (p *winPod) ShowMessage(text string, isError bool) {
+	p.message, p.messageIsError, p.messageAt = text, isError, time.Now()
+	p.repaintLine()
+}
+
+func (p *winPod) clearMessage() {
+	if p.message != "" {
+		p.message = ""
+		p.repaintLine()
 	}
-	return strings.ReplaceAll(string(letters), "&", "&&")
+}
+
+func (p *winPod) setMode(t *winTab, mode string) {
+	if mode == t.mode || !slices.Contains([]string{"keys", "typing", "hints"}, mode) {
+		return
+	}
+	t.mode = mode
+	p.whistles.OnModeChange(t.id, mode)
+}
+
+func (p *winPod) tick() {
+	if p.message != "" && time.Since(p.messageAt) > messageTime {
+		p.clearMessage()
+	}
+	foreground, _, _ := getForegroundWindow.Call()
+	if foreground != p.hwnd || p.active == nil || !p.active.ready {
+		return
+	}
+	input := lastInput{}
+	input.size = uint32(unsafe.Sizeof(input))
+	getLastInputInfo.Call(uintptr(unsafe.Pointer(&input)))
+	if input.time != p.inputTime {
+		p.inputTime = input.time
+		p.checksLeft = modeChecks
+	}
+	if p.checksLeft > 0 {
+		p.checksLeft--
+		t := p.active
+		t.readMode(func(mode string) { p.setMode(t, mode) })
+	}
+}
+
+func (p *winPod) click(x, y int32) {
+	if !p.ready {
+		return
+	}
+	p.clearMessage()
+	strip, _, line := p.areas()
+	if strip.contains(x, y) {
+		p.clickTabs(x, strip)
+		return
+	}
+	if _, address, _ := p.lineParts(line); address.contains(x, y) && !p.editing {
+		p.FocusURLBar("")
+	}
+}
+
+func (p *winPod) clickTabs(x int32, strip winRect) {
+	width := p.tabWidth(strip)
+	index := int(x / width)
+	if index >= len(p.labels) {
+		if x < int32(len(p.labels))*width+p.dpiScale(plusWidth) {
+			p.later(func() { p.whistles.OnAction("new_tab") })
+		}
+		return
+	}
+	id := p.labels[index].id
+	if x >= int32(index+1)*width-p.dpiScale(closeWidth) {
+		p.later(func() { p.whistles.OnTabClosed(id) })
+		return
+	}
+	p.later(func() { p.whistles.OnTabPicked(id) })
 }
 
 func (p *winPod) LoadURL(url string) {
@@ -829,6 +839,10 @@ func (p *winPod) LoadURL(url string) {
 	if p.needsUpgrade(url) {
 		url = toHTTPS(url)
 	}
+	if !isBlank(url) {
+		p.stopEditing()
+		p.focusPage()
+	}
 	if !t.ready {
 		t.waiting = url
 		return
@@ -838,7 +852,7 @@ func (p *winPod) LoadURL(url string) {
 
 func (p *winPod) navigate(t *winTab, url string) {
 	if err := t.view.Navigate(url); err != nil {
-		p.SetTitle("Dolphin — invalid address: " + url)
+		p.ShowMessage("Not a valid address: "+url, true)
 	}
 }
 
@@ -861,22 +875,50 @@ func (p *winPod) Find(text string) {
 }
 
 func (p *winPod) FocusURLBar(start string) {
-	setFocus.Call(p.urlEdit)
 	if start == "" {
-		sendMessageW.Call(p.urlEdit, emSetSel, 0, allText)
+		p.edit(p.address, true)
 		return
 	}
-	p.stopTyping()
-	p.SetURLBar(start)
-	end := uintptr(len(start))
-	sendMessageW.Call(p.urlEdit, emSetSel, end, end)
-	sendMessageW.Call(p.urlEdit, emSetModify, 1, 0)
+	p.edit(start, false)
 }
 
-func (p *winPod) leaveURLBar() {
-	p.stopTyping()
-	if p.active != nil && p.whistles.OnURLChange != nil {
-		p.whistles.OnURLChange(p.active.id, p.active.url)
+func (p *winPod) edit(text string, selectAll bool) {
+	p.message = ""
+	p.editing = true
+	if ptr, err := windows.UTF16PtrFromString(text); err == nil {
+		setWindowTextW.Call(p.urlEdit, uintptr(unsafe.Pointer(ptr)))
+	}
+	p.layout()
+	showWindow.Call(p.urlEdit, swShow)
+	setFocus.Call(p.urlEdit)
+	if selectAll {
+		sendMessageW.Call(p.urlEdit, emSetSel, 0, allText)
+	} else {
+		end := uintptr(len(text))
+		sendMessageW.Call(p.urlEdit, emSetSel, end, end)
+	}
+	p.repaintLine()
+}
+
+func (p *winPod) stopEditing() {
+	if !p.editing {
+		return
+	}
+	p.editing = false
+	showWindow.Call(p.urlEdit, swHide)
+	p.repaintLine()
+}
+
+func (p *winPod) leftURLEdit() {
+	if foreground, _, _ := getForegroundWindow.Call(); foreground == p.hwnd {
+		p.stopEditing()
+	}
+}
+
+func (p *winPod) takeFocus() {
+	if p.editing {
+		setFocus.Call(p.urlEdit)
+		return
 	}
 	p.focusPage()
 }
@@ -889,22 +931,11 @@ func (p *winPod) eval(script string) {
 }
 
 func (p *winPod) SetURLBar(text string) {
-	if p.urlEdit == 0 || p.isTyping() {
-		return
+	if text != p.address {
+		p.address = text
+		p.message = ""
+		p.repaintLine()
 	}
-	if ptr, err := windows.UTF16PtrFromString(text); err == nil {
-		setWindowTextW.Call(p.urlEdit, uintptr(unsafe.Pointer(ptr)))
-	}
-}
-
-func (p *winPod) isTyping() bool {
-	focused, _, _ := getFocus.Call()
-	changed, _, _ := sendMessageW.Call(p.urlEdit, emGetModify, 0, 0)
-	return focused == p.urlEdit && changed != 0
-}
-
-func (p *winPod) stopTyping() {
-	sendMessageW.Call(p.urlEdit, emSetModify, 0, 0)
 }
 
 func (p *winPod) SetTitle(title string) {
@@ -934,6 +965,7 @@ func (p *winPod) Run() {
 	}
 	p.first = first
 	p.ready = true
+	setTimer.Call(p.hwnd, statusTimer, statusInterval, 0)
 
 	if p.whistles.OnReady != nil {
 		p.whistles.OnReady()
@@ -946,20 +978,25 @@ func (p *winPod) Run() {
 			break
 		}
 
+		if msg.message == wmKeyDown {
+			p.clearMessage()
+		}
 		if msg.message == wmKeyDown && msg.lParam&keyRepeat == 0 && p.shortcut(msg.wParam, false) {
 			continue
 		}
 		if msg.hwnd == p.urlEdit && msg.message == wmKeyDown {
 			if msg.wParam == vkReturn {
-				p.stopTyping()
+				p.address = p.readURLBar()
+				p.stopEditing()
 				if p.whistles.OnSubmitURL != nil {
-					p.whistles.OnSubmitURL(p.readURLBar())
+					p.whistles.OnSubmitURL(p.address)
 				}
-				p.focusPage()
+				p.takeFocus()
 				continue
 			}
 			if msg.wParam == vkEscape {
-				p.leaveURLBar()
+				p.stopEditing()
+				p.focusPage()
 				continue
 			}
 			if msg.wParam == 'A' {

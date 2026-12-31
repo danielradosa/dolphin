@@ -15,7 +15,7 @@ void podRun(void);
 int podNewTab(void);
 void podSwitchTab(int tab);
 void podCloseTab(int tab);
-void podUpdateTabs(const char *titles, int active);
+void podUpdateTabs(const char *labels, int active);
 bool podLoadURL(const char *url);
 void podBack(void);
 void podForward(void);
@@ -23,6 +23,8 @@ void podReload(void);
 void podFind(const char *text);
 void podFocusURLBar(const char *start);
 void podSetURLBar(const char *text);
+void podSetStatus(const char *mode, const char *side);
+void podShowMessage(const char *text, bool isError);
 void podSetTitle(const char *title);
 */
 import "C"
@@ -35,7 +37,9 @@ import (
 	"unsafe"
 )
 
-const sendToMac = "action => webkit.messageHandlers.dolphin.postMessage(action)"
+const sendToMac = `action => webkit.messageHandlers.dolphin.postMessage(action),
+  mode => webkit.messageHandlers.dolphin.postMessage("mode_" + mode),
+  () => {}`
 
 type macPod struct {
 	opts        PodOptions
@@ -105,10 +109,10 @@ func (p *macPod) NewTab() int       { return int(C.podNewTab()) }
 func (p *macPod) SwitchTab(tab int) { C.podSwitchTab(C.int(tab)) }
 func (p *macPod) CloseTab(tab int)  { C.podCloseTab(C.int(tab)) }
 
-func (p *macPod) UpdateTabs(titles []string, active int) {
-	lines := make([]string, len(titles))
-	for i, title := range titles {
-		lines[i] = strings.Join(strings.Fields(title), " ")
+func (p *macPod) UpdateTabs(labels []TabLabel, active int) {
+	lines := make([]string, len(labels))
+	for i, label := range labels {
+		lines[i] = fmt.Sprintf("%d %s", label.id, label.title)
 	}
 	withCString(strings.Join(lines, "\n"), func(c *C.char) { C.podUpdateTabs(c, C.int(active)) })
 }
@@ -116,7 +120,7 @@ func (p *macPod) UpdateTabs(titles []string, active int) {
 func (p *macPod) LoadURL(url string) {
 	withCString(url, func(c *C.char) {
 		if !C.podLoadURL(c) {
-			p.SetTitle("Dolphin — invalid address: " + url)
+			p.ShowMessage("Not a valid address: "+url, true)
 		}
 	})
 }
@@ -135,6 +139,16 @@ func (p *macPod) FocusURLBar(start string) {
 
 func (p *macPod) SetURLBar(text string) {
 	withCString(text, func(c *C.char) { C.podSetURLBar(c) })
+}
+
+func (p *macPod) SetStatus(mode, side string) {
+	withCString(mode, func(mode *C.char) {
+		withCString(side, func(side *C.char) { C.podSetStatus(mode, side) })
+	})
+}
+
+func (p *macPod) ShowMessage(text string, isError bool) {
+	withCString(text, func(c *C.char) { C.podShowMessage(c, C.bool(isError)) })
 }
 
 func (p *macPod) SetTitle(title string) {
@@ -189,6 +203,10 @@ func podTabEvent(event *C.char, tab C.int) {
 		w.OnTabPicked(int(tab))
 	case "closed":
 		w.OnTabClosed(int(tab))
+	case "loading", "loaded":
+		w.OnLoadingChange(int(tab), name == "loading")
+	case "mode_keys", "mode_typing", "mode_hints":
+		w.OnModeChange(int(tab), strings.TrimPrefix(name, "mode_"))
 	case "wake":
 		activePod.runQueue()
 	case "filters_ready", "filters_failed":

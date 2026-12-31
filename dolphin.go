@@ -13,6 +13,15 @@ type Tab struct {
 	title    string
 	lastFind string
 	findHost string
+	mode     string
+	loading  bool
+}
+
+var modeNames = map[string]string{
+	"":       "Keys",
+	"keys":   "Keys",
+	"typing": "Typing",
+	"hints":  "Hints",
 }
 
 type Dolphin struct {
@@ -86,9 +95,12 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		OnURLChange:   d.handleURLChange,
 		OnTitleChange: d.handleTitleChange,
 		OnTabOpened:   d.handleTabOpened,
-		OnTabPicked:   d.switchTo,
+		OnTabPicked:   d.pickTab,
 		OnTabClosed:   d.closeTab,
 		OnAction:      d.handleAction,
+
+		OnModeChange:    d.handleModeChange,
+		OnLoadingChange: d.handleLoadingChange,
 	}
 
 	pod, err := NewPod(opts, whistles)
@@ -137,7 +149,8 @@ func (d *Dolphin) handleSubmitURL(input string) {
 	target, err := Locate(trimmed, d.tide, d.buoys)
 	if err != nil {
 		fmt.Println("dolphin:", err)
-		d.pod.SetTitle("Dolphin — " + err.Error())
+		d.showURL()
+		d.pod.ShowMessage(err.Error(), true)
 		return
 	}
 	d.pod.LoadURL(target)
@@ -146,14 +159,14 @@ func (d *Dolphin) handleSubmitURL(input string) {
 func (d *Dolphin) updateFilters() {
 	d.showURL()
 	if !d.tide.Adblock {
-		d.pod.SetTitle("Dolphin — the ad blocker is turned off in your config")
+		d.pod.ShowMessage("The ad blocker is off in your config", true)
 		return
 	}
 	if d.updating {
 		return
 	}
 	d.updating = true
-	d.pod.SetTitle("Dolphin — downloading the block list")
+	d.pod.ShowMessage("Downloading the block list", false)
 
 	go func() {
 		err := UpdateFilters(d.cove.FiltersDir(), d.tide)
@@ -175,11 +188,11 @@ func (d *Dolphin) useFilters(skimmer *Skimmer, domains []string, problem error) 
 		}
 		switch {
 		case problem != nil:
-			d.pod.SetTitle("Dolphin — " + problem.Error())
+			d.pod.ShowMessage(problem.Error(), true)
 		case !ok:
-			d.pod.SetTitle("Dolphin — the ad blocker could not use the new list")
+			d.pod.ShowMessage("The ad blocker could not use the new list", true)
 		default:
-			d.pod.SetTitle(fmt.Sprintf("Dolphin — blocking %d domains, reload to use it here", len(domains)))
+			d.pod.ShowMessage(fmt.Sprintf("Blocking %d domains. Reload to use it on this page", len(domains)), false)
 		}
 	})
 }
@@ -200,16 +213,18 @@ func (d *Dolphin) saveBookmark(name string) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	url := d.tabs[d.activeTab].url
 	if isBlank(url) {
-		d.pod.SetTitle("Dolphin — nothing to bookmark")
+		d.showURL()
+		d.pod.ShowMessage("There is no page to bookmark", true)
 		return
 	}
 	if err := AddBuoy(d.cove.BookmarksFile(), name, url); err != nil {
-		d.pod.SetTitle("Dolphin — " + err.Error())
+		d.showURL()
+		d.pod.ShowMessage(err.Error(), true)
 		return
 	}
 	d.buoys[name] = url
-	d.pod.SetURLBar(url)
-	d.pod.SetTitle("Dolphin — bookmarked as " + name)
+	d.showURL()
+	d.pod.ShowMessage("Bookmarked as "+name, false)
 }
 
 func (d *Dolphin) handleURLChange(id int, u string) {
@@ -233,6 +248,20 @@ func (d *Dolphin) handleTitleChange(id int, title string) {
 		d.showTitle()
 	}
 	d.showTabs()
+}
+
+func (d *Dolphin) handleModeChange(id int, mode string) {
+	if i := d.indexOf(id); i >= 0 {
+		d.tabs[i].mode = mode
+		d.showStatus()
+	}
+}
+
+func (d *Dolphin) handleLoadingChange(id int, loading bool) {
+	if i := d.indexOf(id); i >= 0 {
+		d.tabs[i].loading = loading
+		d.showStatus()
+	}
 }
 
 func (d *Dolphin) handleTabOpened(id int, inBackground bool) {
@@ -274,6 +303,12 @@ func (d *Dolphin) handleAction(name string) {
 
 func (d *Dolphin) newTab() {
 	d.handleTabOpened(d.pod.NewTab(), false)
+}
+
+func (d *Dolphin) pickTab(id int) {
+	if i := d.indexOf(id); i >= 0 {
+		d.switchTo(i)
+	}
 }
 
 func (d *Dolphin) switchTo(index int) {
@@ -344,18 +379,31 @@ func (d *Dolphin) showTitle() {
 }
 
 func (d *Dolphin) showTabs() {
-	titles := make([]string, len(d.tabs))
+	labels := make([]TabLabel, len(d.tabs))
 	for i, tab := range d.tabs {
-		switch {
-		case tab.title != "":
-			titles[i] = tab.title
-		case !isBlank(tab.url):
-			titles[i] = tab.url
-		default:
-			titles[i] = "New Tab"
+		title := tab.title
+		if title == "" && !isBlank(tab.url) {
+			title = tab.url
 		}
+		if title == "" {
+			title = "New tab"
+		}
+		labels[i] = TabLabel{id: tab.id, title: strings.Join(strings.Fields(title), " ")}
 	}
-	d.pod.UpdateTabs(titles, d.activeTab)
+	d.pod.UpdateTabs(labels, d.activeTab)
+	d.showStatus()
+}
+
+func (d *Dolphin) showStatus() {
+	tab := d.tabs[d.activeTab]
+	side := ""
+	switch {
+	case tab.loading:
+		side = "Loading"
+	case len(d.tabs) > 1:
+		side = fmt.Sprintf("%d of %d", d.activeTab+1, len(d.tabs))
+	}
+	d.pod.SetStatus(modeNames[tab.mode], side)
 }
 
 func isBlank(url string) bool {

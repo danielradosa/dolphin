@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-var ErrNoSearchEngine = errors.New("not a URL and no search engine configured")
+var ErrNoSearchEngine = errors.New("No search engine set. Add a default_search line to your config")
 
 func Locate(input string, tide Tide, buoys map[string]string) (string, error) {
 	input = strings.TrimSpace(input)

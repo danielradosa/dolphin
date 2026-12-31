@@ -22,6 +22,7 @@ const (
 	viewAddSourceChanged           = 11
 	viewAddFrameNavigationStarting = 17
 	viewAddScript                  = 27
+	viewExecuteScript              = 29
 	viewAddNewWindowRequested      = 44
 	viewAddDocumentTitleChanged    = 46
 	viewGetDocumentTitle           = 48
@@ -39,6 +40,9 @@ const (
 	newWindowGetDeferral     = 9
 
 	allRequestSources = 0xFFFFFFFF
+
+	exposeMode = `read => { window[Symbol.for("dolphin.mode")] = read; }`
+	askMode    = `window[Symbol.for("dolphin.mode")]?.() ?? ""`
 )
 
 var view22ID = windows.GUID{
@@ -107,6 +111,8 @@ type winTab struct {
 	popup     *popup
 	ready     bool
 	blocking  bool
+	mode      string
+	modeRead  *comHandler
 	url       string
 	opening   string
 	waiting   string
@@ -148,6 +154,23 @@ func (t *winTab) addScript(script string, done func()) {
 	if int32(result) < 0 {
 		done()
 	}
+}
+
+func (t *winTab) readMode(done func(mode string)) {
+	if t.modeRead == nil {
+		t.modeRead = t.newHandler(func(result uintptr, answer *comObject) {
+			if int32(result) >= 0 && answer != nil {
+				done(strings.Trim(windows.UTF16PtrToString((*uint16)(unsafe.Pointer(answer))), `"`))
+			}
+		})
+	}
+	script, _ := windows.UTF16PtrFromString(askMode)
+	view := (*comObject)(unsafe.Pointer(t.view))
+	view.vtbl[viewExecuteScript].Call(
+		uintptr(unsafe.Pointer(view)),
+		uintptr(unsafe.Pointer(script)),
+		uintptr(unsafe.Pointer(t.modeRead)),
+	)
 }
 
 func (t *winTab) title() string {

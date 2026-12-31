@@ -1,10 +1,15 @@
 package main
 
+type TabLabel struct {
+	id		int
+	title	string
+}
+
 type Pod interface {
 	NewTab() int
 	SwitchTab(tab int)
 	CloseTab(tab int)
-	UpdateTabs(titles []string, active int)
+	UpdateTabs(labels []TabLabel, active int)
 	LoadURL(url string)
 	Back()
 	Forward()
@@ -14,6 +19,8 @@ type Pod interface {
 	Later(f func())
 	SetBlockedDomains(domains []string, done func(ok bool))
 	SetURLBar(text string)
+	SetStatus(mode, side string)
+	ShowMessage(text string, isError bool)
 	SetTitle(title string)
 	Run()
 }
@@ -36,7 +43,9 @@ type Whistles struct {
 	OnURLChange			func(tab int, url string)
 	OnTitleChange		func(tab int, title string)
 	OnTabOpened			func(tab int, inBackground bool)
-	OnTabPicked			func(index int)
+	OnTabPicked			func(tab int)
 	OnTabClosed			func(tab int)
+	OnModeChange		func(tab int, mode string)
+	OnLoadingChange	func(tab int, loading bool)
 	OnAction				func(name string)
 }

@@ -2,11 +2,14 @@
 #import <WebKit/WebKit.h>
 #include "_cgo_export.h"
 
-static const CGFloat barHeight = 36;
-static const CGFloat pad = 4;
-static const CGFloat controlHeight = 24;
-static const CGFloat buttonWidth = 32;
+static const CGFloat lineHeight = 26;
+static const CGFloat modeWidth = 64;
+static const CGFloat sideWidth = 76;
+static const CGFloat edgeGap = 10;
 static const CGFloat tabStripHeight = 28;
+static const CGFloat maxTabWidth = 220;
+static const CGFloat closeWidth = 24;
+static const CGFloat plusWidth = 30;
 static const NSTimeInterval newTabClickLifetime = 2;
 static const NSUInteger maxRulesPerFilter = 100000;
 
@@ -26,11 +29,110 @@ enum {
 @implementation TabView
 @end
 
-@interface MacPod : NSObject <NSApplicationDelegate, NSTextFieldDelegate, WKNavigationDelegate,
+static NSColor *shade(unsigned light, unsigned dark) {
+	return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+		NSAppearanceName match = [appearance
+			bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+		unsigned hex = [match isEqualToString:NSAppearanceNameDarkAqua] ? dark : light;
+		return [NSColor colorWithSRGBRed:((hex >> 16) & 0xFF) / 255.0
+		                           green:((hex >> 8) & 0xFF) / 255.0
+		                            blue:(hex & 0xFF) / 255.0
+		                           alpha:1];
+	}];
+}
+
+static NSColor *barColor(void) {
+	return shade(0xECECEC, 0x262626);
+}
+
+static NSColor *pageColor(void) {
+	return shade(0xFFFFFF, 0x1C1C1C);
+}
+
+static NSColor *inkColor(void) {
+	return shade(0x1F1F1F, 0xEBEBEB);
+}
+
+static NSColor *quietColor(void) {
+	return shade(0x5A5A5A, 0xA8A8A8);
+}
+
+static NSColor *errorColor(void) {
+	return shade(0xA3201A, 0xFF9C94);
+}
+
+@interface FillView : NSView
+@property(nonatomic, strong) NSColor *fill;
+@end
+
+@implementation FillView
+
+- (void)setFill:(NSColor *)fill {
+	_fill = fill;
+	self.needsDisplay = YES;
+}
+
+- (void)drawRect:(NSRect)dirty {
+	[self.fill setFill];
+	NSRectFill(self.bounds);
+}
+
+@end
+
+@interface TabItem : FillView
+@property int tab;
+@property(strong) NSButton *title;
+@property(strong) NSButton *close;
+@end
+
+@implementation TabItem
+@end
+
+@interface AddressField : NSTextField
+@property(copy) void (^onFocus)(void);
+@property(copy) void (^onBlur)(void);
+@end
+
+@implementation AddressField
+
+- (BOOL)becomeFirstResponder {
+	BOOL accepted = [super becomeFirstResponder];
+	if (accepted && self.onFocus) {
+		self.onFocus();
+	}
+	return accepted;
+}
+
+- (void)textDidEndEditing:(NSNotification *)note {
+	[super textDidEndEditing:note];
+	if (self.onBlur) {
+		self.onBlur();
+	}
+}
+
+- (void)mouseDown:(NSEvent *)event {
+	if (self.currentEditor) {
+		[super mouseDown:event];
+	} else {
+		[self selectText:nil];
+	}
+}
+
+@end
+
+@interface MacPod : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, WKNavigationDelegate,
                              WKUIDelegate, WKScriptMessageHandler>
 @property(strong) NSWindow *window;
-@property(strong) NSTextField *urlBar;
-@property(strong) NSSegmentedControl *tabStrip;
+@property(strong) FillView *addressBox;
+@property(strong) AddressField *urlBar;
+@property(strong) NSTextField *message;
+@property(strong) NSTextField *modeLabel;
+@property(strong) NSTextField *sideLabel;
+@property(strong) FillView *tabStrip;
+@property(strong) NSMutableArray<TabItem *> *tabItems;
+@property(strong) NSButton *plus;
+@property(copy) NSString *mode;
+@property BOOL editing;
 @property(strong) WKWebViewConfiguration *config;
 @property(strong) NSMutableDictionary<NSNumber *, TabView *> *tabs;
 @property(strong) TabView *web;
@@ -112,6 +214,8 @@ static void wipeSavedCookies(void) {
 	NSMenu *page = [[NSMenu alloc] initWithTitle:@"Page"];
 	[self add:@"Address Bar" action:@"focus_url" key:@"l" with:command to:page];
 	[self add:@"Reload" action:@"reload" key:@"r" with:command to:page];
+	[self add:@"Back" action:@"back" key:@"[" with:command to:page];
+	[self add:@"Forward" action:@"forward" key:@"]" with:command to:page];
 	[self add:@"Find" action:@"find" key:@"f" with:command to:page];
 	[self add:@"Find Next" action:@"find_next" key:@"g" with:command to:page];
 
@@ -145,12 +249,22 @@ static void wipeSavedCookies(void) {
 
 - (void)userContentController:(WKUserContentController *)content
       didReceiveScriptMessage:(WKScriptMessage *)message {
-	if (message.webView == self.web && [message.body isKindOfClass:NSString.class]) {
+	if (![message.body isKindOfClass:NSString.class]) {
+		return;
+	}
+	if ([message.body hasPrefix:@"mode_"]) {
+		podTabEvent(chars(message.body), ((TabView *)message.webView).tab);
+	} else if (message.webView == self.web) {
 		[self runActionNamed:message.body];
 	}
 }
 
-- (void)watchNewTabClicks {
+- (void)watchInput {
+	[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskLeftMouseDown
+	                                      handler:^NSEvent *(NSEvent *event) {
+		[self clearMessage];
+		return event;
+	}];
 	[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskOtherMouseUp
 	                                      handler:^NSEvent *(NSEvent *event) {
 		BOOL command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
@@ -178,56 +292,181 @@ static void wipeSavedCookies(void) {
 	self.window.restorable = NO;
 	self.window.tabbingMode = NSWindowTabbingModeDisallowed;
 	self.window.contentMinSize = NSMakeSize(320, 200);
+	self.window.titlebarAppearsTransparent = YES;
+	self.window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+	self.window.backgroundColor = barColor();
+	self.window.delegate = self;
 	[self.window center];
 
-	NSView *content = self.window.contentView;
-	CGFloat width = content.bounds.size.width;
-	CGFloat y = content.bounds.size.height - (barHeight + controlHeight) / 2;
-	CGFloat x = pad;
-
-	NSArray *labels = @[ @"<", @">", @"↻" ];
-	SEL actions[] = { @selector(back), @selector(forward), @selector(reload) };
-	for (NSUInteger i = 0; i < labels.count; i++) {
-		NSButton *button = [NSButton buttonWithTitle:labels[i] target:self action:actions[i]];
-		button.bezelStyle = NSBezelStyleToolbar;
-		button.frame = NSMakeRect(x, y, buttonWidth, controlHeight);
-		button.autoresizingMask = NSViewMinYMargin;
-		[content addSubview:button];
-		x += buttonWidth + pad;
-	}
-
-	self.urlBar = [[NSTextField alloc] initWithFrame:NSMakeRect(x, y, width - x - pad, controlHeight)];
-	self.urlBar.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
-	self.urlBar.bezelStyle = NSTextFieldRoundedBezel;
-	self.urlBar.font = [NSFont systemFontOfSize:13];
-	self.urlBar.automaticTextCompletionEnabled = NO;
-	self.urlBar.cell.usesSingleLineMode = YES;
-	self.urlBar.cell.scrollable = YES;
-	self.urlBar.cell.sendsActionOnEndEditing = NO;
-	self.urlBar.delegate = self;
-	self.urlBar.target = self;
-	self.urlBar.action = @selector(submit);
-	[content addSubview:self.urlBar];
-
-	CGFloat stripY = content.bounds.size.height - barHeight - tabStripHeight;
-	self.tabStrip = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(pad, stripY, width - 2 * pad, tabStripHeight)];
-	self.tabStrip.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
-	self.tabStrip.trackingMode = NSSegmentSwitchTrackingSelectOne;
-	self.tabStrip.segmentDistribution = NSSegmentDistributionFillEqually;
-	self.tabStrip.cell.lineBreakMode = NSLineBreakByTruncatingTail;
-	self.tabStrip.target = self;
-	self.tabStrip.action = @selector(pickTab);
-	self.tabStrip.hidden = YES;
-	[content addSubview:self.tabStrip];
+	FillView *backdrop = [[FillView alloc] initWithFrame:self.window.contentView.bounds];
+	backdrop.fill = pageColor();
+	backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+	[self.window.contentView addSubview:backdrop];
+	[self buildLine];
+	[self buildTabStrip];
 
 	self.config = [self webConfiguration];
 	self.tabs = [NSMutableDictionary new];
 	self.window.initialFirstResponder = self.urlBar;
 }
 
+- (NSTextField *)labelWithFont:(NSFont *)font color:(NSColor *)color frame:(NSRect)frame {
+	NSTextField *label = [NSTextField labelWithString:@""];
+	label.font = font;
+	label.textColor = color;
+	label.lineBreakMode = NSLineBreakByTruncatingTail;
+	label.frame = frame;
+	return label;
+}
+
+- (void)buildLine {
+	NSView *content = self.window.contentView;
+	CGFloat width = content.bounds.size.width;
+	FillView *line = [[FillView alloc] initWithFrame:NSMakeRect(0, 0, width, lineHeight)];
+	line.fill = barColor();
+	line.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+	[content addSubview:line];
+
+	self.mode = @"Keys";
+	self.modeLabel = [self labelWithFont:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]
+	                               color:inkColor()
+	                               frame:NSMakeRect(edgeGap - 2, 4, modeWidth - edgeGap, 16)];
+	[line addSubview:self.modeLabel];
+
+	self.sideLabel = [self labelWithFont:[NSFont systemFontOfSize:12]
+	                               color:quietColor()
+	                               frame:NSMakeRect(width - sideWidth, 4, sideWidth - edgeGap + 2, 16)];
+	self.sideLabel.alignment = NSTextAlignmentRight;
+	self.sideLabel.autoresizingMask = NSViewMinXMargin;
+	[line addSubview:self.sideLabel];
+
+	NSRect box = NSMakeRect(modeWidth, 0, width - modeWidth - sideWidth, lineHeight);
+	self.addressBox = [[FillView alloc] initWithFrame:box];
+	self.addressBox.fill = barColor();
+	self.addressBox.autoresizingMask = NSViewWidthSizable;
+	[line addSubview:self.addressBox];
+
+	NSRect inner = NSMakeRect(4, 4, box.size.width - 8, 17);
+	self.message = [self labelWithFont:[NSFont systemFontOfSize:13] color:inkColor() frame:inner];
+	self.message.autoresizingMask = NSViewWidthSizable;
+	self.message.hidden = YES;
+	[self.addressBox addSubview:self.message];
+
+	self.urlBar = [[AddressField alloc] initWithFrame:inner];
+	self.urlBar.autoresizingMask = NSViewWidthSizable;
+	self.urlBar.bezeled = NO;
+	self.urlBar.bordered = NO;
+	self.urlBar.drawsBackground = NO;
+	self.urlBar.focusRingType = NSFocusRingTypeNone;
+	self.urlBar.font = [NSFont systemFontOfSize:13];
+	self.urlBar.textColor = inkColor();
+	self.urlBar.automaticTextCompletionEnabled = NO;
+	self.urlBar.cell.usesSingleLineMode = YES;
+	self.urlBar.cell.scrollable = YES;
+	self.urlBar.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+	self.urlBar.cell.sendsActionOnEndEditing = NO;
+	self.urlBar.accessibilityLabel = @"Address";
+	self.urlBar.delegate = self;
+	self.urlBar.target = self;
+	self.urlBar.action = @selector(submit);
+	self.urlBar.onFocus = ^{
+		pod.editing = YES;
+		pod.message.stringValue = @"";
+		[pod updateLine];
+	};
+	self.urlBar.onBlur = ^{
+		pod.editing = NO;
+		[pod updateLine];
+	};
+	[self.addressBox addSubview:self.urlBar];
+}
+
+- (void)updateLine {
+	BOOL showsMessage = self.message.stringValue.length > 0 && !self.editing;
+	self.message.hidden = !showsMessage;
+	self.urlBar.hidden = showsMessage;
+	self.addressBox.fill = self.editing ? pageColor() : barColor();
+	self.modeLabel.stringValue = self.editing ? @"Address" : self.mode;
+}
+
+- (void)showMessage:(NSString *)words isError:(BOOL)isError {
+	self.message.stringValue = words;
+	self.message.textColor = isError ? errorColor() : inkColor();
+	[self updateLine];
+}
+
+- (void)clearMessage {
+	if (self.message.stringValue.length > 0) {
+		self.message.stringValue = @"";
+		[self updateLine];
+	}
+}
+
+- (NSButton *)buttonWithSymbol:(NSString *)symbol named:(NSString *)name action:(SEL)action {
+	NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:name];
+	NSButton *button = [NSButton buttonWithImage:image target:self action:action];
+	button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightRegular];
+	button.contentTintColor = quietColor();
+	button.bordered = NO;
+	button.refusesFirstResponder = YES;
+	button.toolTip = name;
+	return button;
+}
+
+- (void)buildTabStrip {
+	NSView *content = self.window.contentView;
+	NSSize size = content.bounds.size;
+	self.tabStrip = [[FillView alloc]
+		initWithFrame:NSMakeRect(0, size.height - tabStripHeight, size.width, tabStripHeight)];
+	self.tabStrip.fill = barColor();
+	self.tabStrip.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+	self.tabStrip.hidden = YES;
+	[content addSubview:self.tabStrip];
+
+	self.tabItems = [NSMutableArray new];
+	self.plus = [self buttonWithSymbol:@"plus" named:@"New tab" action:@selector(plusTab)];
+	[self.tabStrip addSubview:self.plus];
+}
+
+- (void)addTabItem {
+	TabItem *item = [TabItem new];
+	item.title = [NSButton buttonWithTitle:@"" target:self action:@selector(pickTab:)];
+	item.title.bordered = NO;
+	item.title.refusesFirstResponder = YES;
+	item.title.font = [NSFont systemFontOfSize:12];
+	item.title.alignment = NSTextAlignmentLeft;
+	item.title.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+	item.close = [self buttonWithSymbol:@"xmark" named:@"Close tab" action:@selector(closeTabItem:)];
+	[item addSubview:item.title];
+	[item addSubview:item.close];
+	[self.tabStrip addSubview:item];
+	[self.tabItems addObject:item];
+}
+
+- (void)layoutTabItems {
+	if (self.tabItems.count == 0) {
+		return;
+	}
+	CGFloat space = self.tabStrip.bounds.size.width - plusWidth;
+	CGFloat width = floor(MIN(maxTabWidth, space / self.tabItems.count));
+	CGFloat x = 0;
+	for (TabItem *item in self.tabItems) {
+		item.frame = NSMakeRect(x, 0, width, tabStripHeight);
+		item.title.frame = NSMakeRect(8, 4, MAX(0, width - closeWidth - 10), 20);
+		item.close.frame = NSMakeRect(width - closeWidth, 4, 20, 20);
+		x += width;
+	}
+	self.plus.frame = NSMakeRect(x + 5, 4, 20, 20);
+}
+
+- (void)windowDidResize:(NSNotification *)note {
+	[self layoutTabItems];
+}
+
 - (NSRect)pageFrame {
 	NSRect frame = self.window.contentView.bounds;
-	frame.size.height -= barHeight + (self.tabStrip.hidden ? 0 : tabStripHeight);
+	frame.origin.y = lineHeight;
+	frame.size.height -= lineHeight + (self.tabStrip.hidden ? 0 : tabStripHeight);
 	return frame;
 }
 
@@ -242,6 +481,7 @@ static void wipeSavedCookies(void) {
 	web.UIDelegate = self;
 	[web addObserver:self forKeyPath:@"URL" options:0 context:nil];
 	[web addObserver:self forKeyPath:@"title" options:0 context:nil];
+	[web addObserver:self forKeyPath:@"loading" options:0 context:nil];
 	[self.window.contentView addSubview:web];
 	self.tabs[@(web.tab)] = web;
 	return web;
@@ -254,6 +494,7 @@ static void wipeSavedCookies(void) {
 	}
 	TabView *previous = self.web;
 	self.typing = NO;
+	[self clearMessage];
 	self.web = next;
 	next.hidden = NO;
 	BOOL blank = !next.pageURL || [next.pageURL.absoluteString isEqualToString:@"about:blank"];
@@ -268,6 +509,7 @@ static void wipeSavedCookies(void) {
 	}
 	[web removeObserver:self forKeyPath:@"URL"];
 	[web removeObserver:self forKeyPath:@"title"];
+	[web removeObserver:self forKeyPath:@"loading"];
 	web.navigationDelegate = nil;
 	web.UIDelegate = nil;
 	[web stopLoading];
@@ -280,15 +522,27 @@ static void wipeSavedCookies(void) {
 	}
 }
 
-- (void)updateTabs:(NSArray<NSString *> *)titles active:(int)active {
-	self.tabStrip.segmentCount = titles.count;
-	for (NSUInteger i = 0; i < titles.count; i++) {
-		[self.tabStrip setLabel:titles[i] forSegment:i];
-		[self.tabStrip setToolTip:titles[i] forSegment:i];
+- (void)updateTabs:(NSArray<NSString *> *)labels active:(int)active {
+	while (self.tabItems.count > labels.count) {
+		[self.tabItems.lastObject removeFromSuperview];
+		[self.tabItems removeLastObject];
 	}
-	self.tabStrip.selectedSegment = active;
+	while (self.tabItems.count < labels.count) {
+		[self addTabItem];
+	}
+	for (NSUInteger i = 0; i < labels.count; i++) {
+		TabItem *item = self.tabItems[i];
+		BOOL isActive = i == (NSUInteger)active;
+		NSString *title = [labels[i] substringFromIndex:NSMaxRange([labels[i] rangeOfString:@" "])];
+		item.tab = labels[i].intValue;
+		item.fill = isActive ? pageColor() : barColor();
+		item.title.title = title;
+		item.title.toolTip = title;
+		item.title.contentTintColor = isActive ? inkColor() : quietColor();
+	}
+	[self layoutTabItems];
 
-	BOOL hidden = titles.count < 2;
+	BOOL hidden = labels.count < 2;
 	if (self.tabStrip.hidden != hidden) {
 		self.tabStrip.hidden = hidden;
 		for (TabView *web in self.tabs.allValues) {
@@ -297,8 +551,23 @@ static void wipeSavedCookies(void) {
 	}
 }
 
-- (void)pickTab {
-	podTabEvent("picked", (int)self.tabStrip.selectedSegment);
+- (void)pickTab:(NSButton *)button {
+	[self sendTabEvent:"picked" for:button];
+}
+
+- (void)closeTabItem:(NSButton *)button {
+	[self sendTabEvent:"closed" for:button];
+}
+
+- (void)sendTabEvent:(char *)event for:(NSButton *)button {
+	int tab = ((TabItem *)button.superview).tab;
+	if (!self.window.attachedSheet) {
+		dispatch_async(dispatch_get_main_queue(), ^{ podTabEvent(event, tab); });
+	}
+}
+
+- (void)plusTab {
+	[self runActionNamed:@"new_tab"];
 }
 
 - (WKWebViewConfiguration *)webConfiguration {
@@ -324,6 +593,7 @@ static void wipeSavedCookies(void) {
 	[self applyCookiePolicy:^{
 		[self applyFilters:^(BOOL ok) {
 			self.ready = YES;
+			[self clearMessage];
 			podReady();
 		}];
 	}];
@@ -378,7 +648,7 @@ static void wipeSavedCookies(void) {
 			done(saved, nil);
 			return;
 		}
-		self.window.title = @"Dolphin — preparing the ad blocker";
+		[self showMessage:@"Preparing the ad blocker" isError:NO];
 		[self.filterStore compileContentRuleListForIdentifier:name
 		                               encodedContentRuleList:[self rulesForDomains:range]
 		                                    completionHandler:done];
@@ -439,6 +709,9 @@ static void wipeSavedCookies(void) {
 	} else {
 		[self.web loadRequest:[NSURLRequest requestWithURL:url]];
 	}
+	if (![address isEqualToString:@"about:blank"]) {
+		[self focusPage];
+	}
 	return YES;
 }
 
@@ -485,12 +758,13 @@ static void wipeSavedCookies(void) {
 			if (result.matchFound) {
 				podTitleChange(web.tab, chars(web.title));
 			} else if (web == self.web) {
-				self.window.title = [NSString stringWithFormat:@"Dolphin — not found: %@", words];
+				[self showMessage:[NSString stringWithFormat:@"Not found: %@", words] isError:YES];
 			}
 		}];
 }
 
 - (void)focusURLBar:(NSString *)start {
+	[self clearMessage];
 	[self.window makeFirstResponder:self.urlBar];
 	if (start.length > 0) {
 		self.urlBar.currentEditor.string = start;
@@ -522,6 +796,8 @@ static void wipeSavedCookies(void) {
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(TabView *)web change:(NSDictionary *)change context:(void *)context {
 	if ([key isEqualToString:@"title"]) {
 		podTitleChange(web.tab, chars(web.title));
+	} else if ([key isEqualToString:@"loading"]) {
+		podTabEvent(web.loading ? "loading" : "loaded", web.tab);
 	} else if (sameOrigin(web.URL, web.pageURL)) {
 		web.pageURL = web.URL;
 		[self showPageURL:web];
@@ -581,6 +857,7 @@ static void wipeSavedCookies(void) {
 - (void)webView:(TabView *)web didCommitNavigation:(WKNavigation *)navigation {
 	web.showingError = NO;
 	web.pageURL = web.URL;
+	podTabEvent("mode_keys", web.tab);
 	[self showPageURL:web];
 }
 
@@ -613,7 +890,8 @@ static void wipeSavedCookies(void) {
 	NSString *body = CFBridgingRelease(CFXMLCreateStringByEscapingEntities(NULL, (__bridge CFStringRef)reason, NULL));
 	NSString *page = [NSString stringWithFormat:
 		@"<meta name=color-scheme content='light dark'><title>Can't open page</title>"
-		@"<body style='font:16px system-ui;margin:4em;white-space:pre-line'>%@", body];
+		@"<body style='font:13px/1.5 system-ui;margin:16px 14px;max-width:640px;white-space:pre-line;"
+		@"color:light-dark(#1f1f1f,#ebebeb);background:light-dark(#ffffff,#1c1c1c)'>%@", body];
 	web.showingError = YES;
 	[web loadSimulatedRequest:[NSURLRequest requestWithURL:url] responseHTMLString:page];
 }
@@ -686,7 +964,7 @@ static void wipeSavedCookies(void) {
 	}
 	NSAlert *alert = [self alert:prompt from:frame];
 	[alert addButtonWithTitle:@"Cancel"];
-	NSTextField *input = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 240, controlHeight)];
+	NSTextField *input = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 240, 24)];
 	input.stringValue = defaultText ?: @"";
 	alert.accessoryView = input;
 	alert.window.initialFirstResponder = input;
@@ -731,7 +1009,7 @@ void podCreate(const char *cookies, bool saveHistory) {
 	}
 	[pod buildMenu];
 	[pod buildWindow];
-	[pod watchNewTabClicks];
+	[pod watchInput];
 }
 
 void podSetKeys(const char *script) {
@@ -775,8 +1053,8 @@ void podCloseTab(int tab) {
 	[pod closeTab:tab];
 }
 
-void podUpdateTabs(const char *titles, int active) {
-	[pod updateTabs:[text(titles) componentsSeparatedByString:@"\n"] active:active];
+void podUpdateTabs(const char *labels, int active) {
+	[pod updateTabs:[text(labels) componentsSeparatedByString:@"\n"] active:active];
 }
 
 bool podLoadURL(const char *url) {
@@ -803,9 +1081,21 @@ void podFocusURLBar(const char *start) {
 	[pod focusURLBar:text(start)];
 }
 
+void podSetStatus(const char *mode, const char *side) {
+	pod.mode = text(mode);
+	pod.sideLabel.stringValue = text(side);
+	[pod updateLine];
+}
+
+void podShowMessage(const char *words, bool isError) {
+	[pod showMessage:text(words) isError:isError];
+}
+
 void podSetURLBar(const char *s) {
-	if (!pod.typing) {
-		pod.urlBar.stringValue = text(s);
+	NSString *address = text(s);
+	if (!pod.typing && ![address isEqualToString:pod.urlBar.stringValue]) {
+		[pod clearMessage];
+		pod.urlBar.stringValue = address;
 	}
 }
 

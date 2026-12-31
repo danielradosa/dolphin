@@ -179,7 +179,7 @@ func UpdateFilters(dir string, tide Tide) error {
 		fmt.Printf("%s: %d domains\n", list, count)
 	}
 	if len(problems) > 0 {
-		return errors.New("block list not updated, " + strings.Join(problems, "; "))
+		return errors.New("Block list not updated. " + strings.Join(problems, "; "))
 	}
 	return nil
 }
