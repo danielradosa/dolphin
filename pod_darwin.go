@@ -142,6 +142,9 @@ func (p *macPod) FocusURLBar(start string) {
 }
 
 func (p *macPod) SetURLBar(text string) {
+	if text == blankName {
+		text = "" // this bar is the text field itself, a name in it would mix with what is typed
+	}
 	withCString(text, func(c *C.char) { C.podSetURLBar(c) })
 }
 

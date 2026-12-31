@@ -110,7 +110,7 @@ This has every setting. Copy it and change what you like. An empty value keeps t
 
 ```ini
 # Page to open at start.
-# Default: a blank page
+# Default: dolphin:blank, an empty page
 homepage =
 
 # Where to search. Your words are added at the end.

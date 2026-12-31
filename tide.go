@@ -23,7 +23,7 @@ type Tide struct {
 
 func DefaultTide() Tide {
 	return Tide{
-		Homepage: 			"about:blank",
+		Homepage: 			blankName,
 		DefaultSearch: 	"",
 		SaveHistory: 		false,
 		Cookies:				"persistent",

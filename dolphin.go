@@ -128,11 +128,7 @@ func (d *Dolphin) handleReady() {
 		d.handleSubmitURL(d.startURL)
 		return
 	}
-	if d.tide.Homepage != "" && d.tide.Homepage != "about:blank" {
-		d.handleSubmitURL(d.tide.Homepage)
-		return
-	}
-	d.pod.LoadURL("about:blank")
+	d.handleSubmitURL(d.tide.Homepage)
 }
 
 func (d *Dolphin) handleSubmitURL(input string) {
@@ -286,7 +282,7 @@ func (d *Dolphin) handleAction(name string) {
 	switch name {
 	case "new_tab":
 		d.newTab()
-		d.pod.LoadURL("about:blank")
+		d.pod.LoadURL(blankPage)
 	case "close_tab":
 		d.closeTab(d.tabs[d.activeTab].id)
 	case "reopen_tab":
@@ -385,8 +381,8 @@ func (d *Dolphin) indexOf(id int) int {
 
 func (d *Dolphin) showURL() {
 	url := d.tabs[d.activeTab].url
-	if isBlank(url) {
-		url = ""
+	if url == blankPage {
+		url = blankName
 	}
 	d.pod.SetURLBar(url)
 }
@@ -433,5 +429,5 @@ func (d *Dolphin) showStatus() {
 }
 
 func isBlank(url string) bool {
-	return url == "" || url == "about:blank"
+	return url == "" || url == blankPage
 }

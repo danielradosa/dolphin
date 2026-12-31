@@ -6,15 +6,19 @@ import (
 	"strings"
 )
 
+const (
+	blankPage = "about:blank"
+	blankName = "dolphin:blank"
+)
+
 var ErrNoSearchEngine = errors.New("No search engine set. Add a default_search line to your config")
 
 func Locate(input string, tide Tide, buoys map[string]string) (string, error) {
 	input = strings.TrimSpace(input)
-	if input == "" {
-		return "about:blank", nil
-	}
-
 	lower := strings.ToLower(input)
+	if input == "" || lower == blankName {
+		return blankPage, nil
+	}
 
 	if !strings.ContainsAny(input, " \t") {
 		if target, ok := buoys[lower]; ok {
