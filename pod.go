@@ -1,6 +1,10 @@
 package main
 
 type Pod interface {
+	NewTab() int
+	SwitchTab(tab int)
+	CloseTab(tab int)
+	UpdateTabs(titles []string, active int)
 	LoadURL(url string)
 	Back()
 	Forward()
@@ -22,6 +26,10 @@ type PodOptions struct {
 type Whistles struct {
 	OnReady					func()
 	OnSubmitURL			func(input string)
-	OnURLChange			func(url string)
-	OnTitleChange		func(title string)
+	OnURLChange			func(tab int, url string)
+	OnTitleChange		func(tab int, title string)
+	OnTabOpened			func(tab int, inBackground bool)
+	OnTabPicked			func(index int)
+	OnTabClosed			func(tab int)
+	OnAction				func(name string)
 }

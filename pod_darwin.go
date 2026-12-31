@@ -9,6 +9,10 @@ package main
 void podCreate(const char *cookies, bool saveHistory);
 void podSetFilters(const char *dir, const char *id, const char *domains);
 void podRun(void);
+int podNewTab(void);
+void podSwitchTab(int tab);
+void podCloseTab(int tab);
+void podUpdateTabs(const char *titles, int active);
 bool podLoadURL(const char *url);
 void podBack(void);
 void podForward(void);
@@ -60,6 +64,18 @@ func withCString(s string, use func(*C.char)) {
 	use(c)
 }
 
+func (p *macPod) NewTab() int       { return int(C.podNewTab()) }
+func (p *macPod) SwitchTab(tab int) { C.podSwitchTab(C.int(tab)) }
+func (p *macPod) CloseTab(tab int)  { C.podCloseTab(C.int(tab)) }
+
+func (p *macPod) UpdateTabs(titles []string, active int) {
+	lines := make([]string, len(titles))
+	for i, title := range titles {
+		lines[i] = strings.Join(strings.Fields(title), " ")
+	}
+	withCString(strings.Join(lines, "\n"), func(c *C.char) { C.podUpdateTabs(c, C.int(active)) })
+}
+
 func (p *macPod) LoadURL(url string) {
 	withCString(url, func(c *C.char) {
 		if !C.podLoadURL(c) {
@@ -103,15 +119,32 @@ func podSubmitURL(input *C.char) {
 }
 
 //export podURLChange
-func podURLChange(url *C.char) {
+func podURLChange(tab C.int, url *C.char) {
 	if f := activePod.whistles.OnURLChange; f != nil {
-		f(C.GoString(url))
+		f(int(tab), C.GoString(url))
 	}
 }
 
 //export podTitleChange
-func podTitleChange(title *C.char) {
+func podTitleChange(tab C.int, title *C.char) {
 	if f := activePod.whistles.OnTitleChange; f != nil {
-		f(C.GoString(title))
+		f(int(tab), C.GoString(title))
+	}
+}
+
+//export podTabEvent
+func podTabEvent(event *C.char, tab C.int) {
+	w := activePod.whistles
+	switch name := C.GoString(event); name {
+	case "opened":
+		w.OnTabOpened(int(tab), false)
+	case "opened_in_background":
+		w.OnTabOpened(int(tab), true)
+	case "picked":
+		w.OnTabPicked(int(tab))
+	case "closed":
+		w.OnTabClosed(int(tab))
+	default:
+		w.OnAction(name)
 	}
 }

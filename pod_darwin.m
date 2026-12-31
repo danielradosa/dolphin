@@ -6,6 +6,7 @@ static const CGFloat barHeight = 36;
 static const CGFloat pad = 4;
 static const CGFloat controlHeight = 24;
 static const CGFloat buttonWidth = 32;
+static const CGFloat tabStripHeight = 28;
 static const NSUInteger maxRulesPerFilter = 100000;
 
 enum {
@@ -15,18 +16,30 @@ enum {
 	webKitMediaTookOver = 204,
 };
 
+@interface TabView : WKWebView
+@property int tab;
+@property(strong) NSURL *pageURL;
+@property BOOL showingError;
+@end
+
+@implementation TabView
+@end
+
 @interface MacPod : NSObject <NSApplicationDelegate, NSTextFieldDelegate, WKNavigationDelegate, WKUIDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSTextField *urlBar;
-@property(strong) WKWebView *web;
-@property(strong) NSURL *pageURL;
+@property(strong) NSSegmentedControl *tabStrip;
+@property(strong) WKWebViewConfiguration *config;
+@property(strong) NSMutableDictionary<NSNumber *, TabView *> *tabs;
+@property(strong) TabView *web;
+@property int lastTab;
+@property BOOL openingInBackground;
 @property(copy) NSString *cookies;
 @property BOOL saveHistory;
 @property(strong) WKContentRuleListStore *filterStore;
 @property(copy) NSString *filterID;
 @property(copy) NSArray<NSString *> *blockedDomains;
 @property BOOL ready;
-@property BOOL showingError;
 @property BOOL typing;
 @property BOOL submitting;
 @end
@@ -77,11 +90,38 @@ static void wipeSavedCookies(void) {
 	[edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
 	[edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
 
+	NSMenu *tabs = [[NSMenu alloc] initWithTitle:@"Tabs"];
+	NSEventModifierFlags command = NSEventModifierFlagCommand, control = NSEventModifierFlagControl;
+	NSEventModifierFlags shift = NSEventModifierFlagShift;
+	[self add:@"New Tab" action:@"new_tab" key:@"t" with:command to:tabs];
+	[self add:@"Close Tab" action:@"close_tab" key:@"w" with:command to:tabs];
+	[self add:@"Reopen Closed Tab" action:@"reopen_tab" key:@"t" with:command | shift to:tabs];
+	[tabs addItem:NSMenuItem.separatorItem];
+	[self add:@"Next Tab" action:@"next_tab" key:@"\t" with:control to:tabs];
+	[self add:@"Previous Tab" action:@"previous_tab" key:@"\t" with:control | shift to:tabs];
+
 	NSMenu *bar = [NSMenu new];
-	for (NSMenu *menu in @[ app, edit ]) {
+	for (NSMenu *menu in @[ app, edit, tabs ]) {
 		[bar addItemWithTitle:menu.title action:nil keyEquivalent:@""].submenu = menu;
 	}
 	NSApp.mainMenu = bar;
+}
+
+- (void)add:(NSString *)title
+     action:(NSString *)name
+        key:(NSString *)key
+       with:(NSEventModifierFlags)modifiers
+         to:(NSMenu *)menu {
+	NSMenuItem *item = [menu addItemWithTitle:title action:@selector(runAction:) keyEquivalent:key];
+	item.keyEquivalentModifierMask = modifiers;
+	item.representedObject = name;
+	item.target = self;
+}
+
+- (void)runAction:(NSMenuItem *)item {
+	if (self.ready) {
+		podTabEvent(chars(item.representedObject), 0);
+	}
 }
 
 - (void)buildWindow {
@@ -99,8 +139,7 @@ static void wipeSavedCookies(void) {
 
 	NSView *content = self.window.contentView;
 	CGFloat width = content.bounds.size.width;
-	CGFloat webHeight = content.bounds.size.height - barHeight;
-	CGFloat y = webHeight + (barHeight - controlHeight) / 2;
+	CGFloat y = content.bounds.size.height - (barHeight + controlHeight) / 2;
 	CGFloat x = pad;
 
 	NSArray *labels = @[ @"<", @">", @"↻" ];
@@ -127,18 +166,96 @@ static void wipeSavedCookies(void) {
 	self.urlBar.action = @selector(submit);
 	[content addSubview:self.urlBar];
 
-	self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, width, webHeight)
-	                              configuration:[self webConfiguration]];
-	self.web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-	self.web.allowsBackForwardNavigationGestures = YES;
-	self.web.allowsMagnification = YES;
-	self.web.navigationDelegate = self;
-	self.web.UIDelegate = self;
-	[self.web addObserver:self forKeyPath:@"URL" options:0 context:nil];
-	[self.web addObserver:self forKeyPath:@"title" options:0 context:nil];
-	[content addSubview:self.web];
+	CGFloat stripY = content.bounds.size.height - barHeight - tabStripHeight;
+	self.tabStrip = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(pad, stripY, width - 2 * pad, tabStripHeight)];
+	self.tabStrip.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+	self.tabStrip.trackingMode = NSSegmentSwitchTrackingSelectOne;
+	self.tabStrip.segmentDistribution = NSSegmentDistributionFillEqually;
+	self.tabStrip.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+	self.tabStrip.target = self;
+	self.tabStrip.action = @selector(pickTab);
+	self.tabStrip.hidden = YES;
+	[content addSubview:self.tabStrip];
 
+	self.config = [self webConfiguration];
+	self.tabs = [NSMutableDictionary new];
 	self.window.initialFirstResponder = self.urlBar;
+}
+
+- (NSRect)pageFrame {
+	NSRect frame = self.window.contentView.bounds;
+	frame.size.height -= barHeight + (self.tabStrip.hidden ? 0 : tabStripHeight);
+	return frame;
+}
+
+- (TabView *)addTabWithConfiguration:(WKWebViewConfiguration *)config {
+	TabView *web = [[TabView alloc] initWithFrame:[self pageFrame] configuration:config];
+	web.tab = ++self.lastTab;
+	web.hidden = YES;
+	web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+	web.allowsBackForwardNavigationGestures = YES;
+	web.allowsMagnification = YES;
+	web.navigationDelegate = self;
+	web.UIDelegate = self;
+	[web addObserver:self forKeyPath:@"URL" options:0 context:nil];
+	[web addObserver:self forKeyPath:@"title" options:0 context:nil];
+	[self.window.contentView addSubview:web];
+	self.tabs[@(web.tab)] = web;
+	return web;
+}
+
+- (void)switchTab:(int)tab {
+	TabView *next = self.tabs[@(tab)];
+	if (!next || next == self.web) {
+		return;
+	}
+	TabView *previous = self.web;
+	self.typing = NO;
+	self.web = next;
+	next.hidden = NO;
+	BOOL blank = !next.pageURL || [next.pageURL.absoluteString isEqualToString:@"about:blank"];
+	[self.window makeFirstResponder:blank ? self.urlBar : next];
+	previous.hidden = YES;
+}
+
+- (void)closeTab:(int)tab {
+	TabView *web = self.tabs[@(tab)];
+	if (!web) {
+		return;
+	}
+	[web removeObserver:self forKeyPath:@"URL"];
+	[web removeObserver:self forKeyPath:@"title"];
+	web.navigationDelegate = nil;
+	web.UIDelegate = nil;
+	[web stopLoading];
+	[web removeFromSuperview];
+	[self.tabs removeObjectForKey:@(tab)];
+	if (self.tabs.count == 0) {
+		self.ready = NO;
+		self.web = nil;
+		[self.window close];
+	}
+}
+
+- (void)updateTabs:(NSArray<NSString *> *)titles active:(int)active {
+	self.tabStrip.segmentCount = titles.count;
+	for (NSUInteger i = 0; i < titles.count; i++) {
+		[self.tabStrip setLabel:titles[i] forSegment:i];
+		[self.tabStrip setToolTip:titles[i] forSegment:i];
+	}
+	self.tabStrip.selectedSegment = active;
+
+	BOOL hidden = titles.count < 2;
+	if (self.tabStrip.hidden != hidden) {
+		self.tabStrip.hidden = hidden;
+		for (TabView *web in self.tabs.allValues) {
+			web.frame = [self pageFrame];
+		}
+	}
+}
+
+- (void)pickTab {
+	podTabEvent("picked", (int)self.tabStrip.selectedSegment);
 }
 
 - (WKWebViewConfiguration *)webConfiguration {
@@ -174,7 +291,7 @@ static void wipeSavedCookies(void) {
 		done();
 		return;
 	}
-	[self.web.configuration.websiteDataStore.httpCookieStore
+	[self.config.websiteDataStore.httpCookieStore
 		setCookiePolicy:WKCookiePolicyDisallow
 		completionHandler:done];
 }
@@ -189,7 +306,7 @@ static void wipeSavedCookies(void) {
 		dispatch_group_enter(group);
 		[self filterNamed:name domains:range done:^(WKContentRuleList *filter, NSError *error) {
 			if (filter) {
-				[self.web.configuration.userContentController addContentRuleList:filter];
+				[self.config.userContentController addContentRuleList:filter];
 			} else {
 				fprintf(stderr, "dolphin: ad blocker error: %s\n", error.localizedDescription.UTF8String);
 			}
@@ -251,7 +368,7 @@ static void wipeSavedCookies(void) {
 }
 
 - (BOOL)load:(NSString *)address {
-	self.showingError = NO;
+	self.web.showingError = NO;
 	NSURL *url = [NSURL URLWithString:address];
 	if (!url) {
 		return NO;
@@ -275,8 +392,8 @@ static void wipeSavedCookies(void) {
 	self.submitting = NO;
 }
 
-- (void)showPageURL {
-	podURLChange(chars(self.pageURL.absoluteString));
+- (void)showPageURL:(TabView *)web {
+	podURLChange(web.tab, chars(web.pageURL.absoluteString));
 }
 
 - (void)focusPage {
@@ -306,71 +423,91 @@ static void wipeSavedCookies(void) {
 	self.typing = NO;
 	BOOL pressedReturn = [note.userInfo[@"NSTextMovement"] integerValue] == NSTextMovementReturn;
 	if (!pressedReturn && !self.submitting) {
-		[self showPageURL];
+		[self showPageURL:self.web];
 	}
 }
 
-- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(TabView *)web change:(NSDictionary *)change context:(void *)context {
 	if ([key isEqualToString:@"title"]) {
-		podTitleChange(chars(self.web.title));
-	} else if (sameOrigin(self.web.URL, self.pageURL)) {
-		self.pageURL = self.web.URL;
-		[self showPageURL];
+		podTitleChange(web.tab, chars(web.title));
+	} else if (sameOrigin(web.URL, web.pageURL)) {
+		web.pageURL = web.URL;
+		[self showPageURL:web];
 	}
 }
 
-- (void)webView:(WKWebView *)web
+- (void)webView:(TabView *)web
 	decidePolicyForNavigationAction:(WKNavigationAction *)action
 	                    preferences:(WKWebpagePreferences *)preferences
 	                decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decide {
 	NSURL *url = action.request.URL;
+	BOOL commandClick = (action.modifierFlags & NSEventModifierFlagCommand) != 0;
+	BOOL middleClick = action.buttonNumber > 1;
+	if (action.navigationType == WKNavigationTypeLinkActivated && (commandClick || middleClick)) {
+		decide(WKNavigationActionPolicyCancel, preferences);
+		[self openInBackground:action from:web];
+		return;
+	}
 	if (podRequiresHTTPS(chars(url.absoluteString))) {
 		if (@available(macOS 15.2, *)) {
 			preferences.preferredHTTPSNavigationPolicy = WKWebpagePreferencesUpgradeToHTTPSPolicyErrorOnFailure;
 		} else if (action.targetFrame.mainFrame && [url.scheme isEqualToString:@"http"]) {
 			decide(WKNavigationActionPolicyCancel, preferences);
-			[self showError:@"This address uses http. Reload to try it over https." at:url suggestHTTP:YES];
+			[self showError:@"This address uses http. Reload to try it over https." at:url in:web suggestHTTP:YES];
 			return;
 		}
 	}
 	decide(WKNavigationActionPolicyAllow, preferences);
 }
 
-- (void)webView:(WKWebView *)web
+- (void)openInBackground:(WKNavigationAction *)action from:(TabView *)web {
+	BOOL sendsReferrer = [action.request valueForHTTPHeaderField:@"Referer"] != nil;
+	self.openingInBackground = YES;
+	[web callAsyncJavaScript:@"window.open(url, '_blank', privacy)"
+	               arguments:@{
+		               @"url" : action.request.URL.absoluteString,
+		               @"privacy" : sendsReferrer ? @"noopener" : @"noreferrer"
+	               }
+	                 inFrame:action.sourceFrame
+	          inContentWorld:WKContentWorld.defaultClientWorld
+	       completionHandler:^(id result, NSError *error) { self.openingInBackground = NO; }];
+}
+
+- (void)webView:(TabView *)web
 	decidePolicyForNavigationResponse:(WKNavigationResponse *)response
 	                  decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
 	NSURL *url = response.response.URL;
 	if (response.forMainFrame && [url.scheme isEqualToString:@"http"] && podRequiresHTTPS(chars(url.absoluteString))) {
 		decide(WKNavigationResponsePolicyCancel);
-		[self showError:@"This page only came over http, so Dolphin did not open it." at:url suggestHTTP:YES];
+		[self showError:@"This page only came over http, so Dolphin did not open it." at:url in:web suggestHTTP:YES];
 		return;
 	}
 	decide(response.canShowMIMEType ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
 }
 
-- (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
-	self.showingError = NO;
-	self.pageURL = web.URL;
-	[self showPageURL];
+- (void)webView:(TabView *)web didCommitNavigation:(WKNavigation *)navigation {
+	web.showingError = NO;
+	web.pageURL = web.URL;
+	[self showPageURL:web];
 }
 
-- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+- (void)webView:(TabView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
 	NSURL *url = error.userInfo[NSURLErrorFailingURLErrorKey];
 	BOOL network = [error.domain isEqualToString:NSURLErrorDomain];
 	NSArray *silent = network
 		? @[ @(NSURLErrorCancelled), @(NSURLErrorUnsupportedURL) ]
 		: @[ @(webKitCannotShowURL), @(webKitPolicyCancelled), @(webKitMediaTookOver) ];
-	if (!url || self.showingError || [silent containsObject:@(error.code)]) {
-		[self showPageURL];
+	if (!url || web.showingError || [silent containsObject:@(error.code)]) {
+		[self showPageURL:web];
 		return;
 	}
 	BOOL noHTTPS = network
 		? error.code == NSURLErrorSecureConnectionFailed || error.code == NSURLErrorCannotConnectToHost
 		: error.code != webKitContentBlocked;
-	[self showError:error.localizedDescription at:url suggestHTTP:noHTTPS];
+	[self showError:error.localizedDescription at:url in:web suggestHTTP:noHTTPS];
 }
 
-- (void)showError:(NSString *)reason at:(NSURL *)url suggestHTTP:(BOOL)suggestHTTP {
+- (void)showError:(NSString *)reason at:(NSURL *)url in:(TabView *)web suggestHTTP:(BOOL)suggestHTTP {
 	if (podRequiresHTTPS(chars(url.absoluteString))) {
 		if (suggestHTTP) {
 			reason = [reason stringByAppendingFormat:
@@ -384,23 +521,27 @@ static void wipeSavedCookies(void) {
 	NSString *page = [NSString stringWithFormat:
 		@"<meta name=color-scheme content='light dark'><title>Can't open page</title>"
 		@"<body style='font:16px system-ui;margin:4em;white-space:pre-line'>%@", body];
-	self.showingError = YES;
-	[self.web loadSimulatedRequest:[NSURLRequest requestWithURL:url] responseHTMLString:page];
+	web.showingError = YES;
+	[web loadSimulatedRequest:[NSURLRequest requestWithURL:url] responseHTMLString:page];
 }
 
 - (WKWebView *)webView:(WKWebView *)web
 	createWebViewWithConfiguration:(WKWebViewConfiguration *)config
 	           forNavigationAction:(WKNavigationAction *)action
 	                windowFeatures:(WKWindowFeatures *)features {
-	NSURL *url = action.request.URL;
-	if ([@[ @"http", @"https", @"file" ] containsObject:url.scheme ?: @""]) {
-		[web callAsyncJavaScript:@"window.open(url, '_top')"
-		               arguments:@{ @"url" : url.absoluteString }
-		                 inFrame:action.sourceFrame
-		          inContentWorld:WKContentWorld.defaultClientWorld
-		       completionHandler:nil];
+	TabView *opened = [self addTabWithConfiguration:config];
+	if (self.openingInBackground) {
+		podTabEvent("opened_in_background", opened.tab);
+	} else {
+		podTabEvent("opened", opened.tab);
+		[self focusPage];
 	}
-	return nil;
+	return opened;
+}
+
+- (void)webViewDidClose:(TabView *)web {
+	int tab = web.tab;
+	dispatch_async(dispatch_get_main_queue(), ^{ podTabEvent("closed", tab); });
 }
 
 - (NSAlert *)alert:(NSString *)message from:(WKFrameInfo *)frame {
@@ -486,6 +627,22 @@ void podSetFilters(const char *dir, const char *filterID, const char *domains) {
 
 void podRun(void) {
 	[NSApp run];
+}
+
+int podNewTab(void) {
+	return [pod addTabWithConfiguration:pod.config].tab;
+}
+
+void podSwitchTab(int tab) {
+	[pod switchTab:tab];
+}
+
+void podCloseTab(int tab) {
+	[pod closeTab:tab];
+}
+
+void podUpdateTabs(const char *titles, int active) {
+	[pod updateTabs:[text(titles) componentsSeparatedByString:@"\n"] active:active];
 }
 
 bool podLoadURL(const char *url) {

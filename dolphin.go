@@ -3,8 +3,15 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
+
+type Tab struct {
+	id    int
+	url   string
+	title string
+}
 
 type Dolphin struct {
 	cove       Cove
@@ -12,7 +19,9 @@ type Dolphin struct {
 	buoys      map[string]string
 	pod        Pod
 	startURL   string
-	currentURL string
+	tabs       []*Tab
+	activeTab  int
+	closedURLs []string
 }
 
 func openConfig() (Cove, Tide, error) {
@@ -65,6 +74,10 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		OnSubmitURL:   d.handleSubmitURL,
 		OnURLChange:   d.handleURLChange,
 		OnTitleChange: d.handleTitleChange,
+		OnTabOpened:   d.handleTabOpened,
+		OnTabPicked:   d.switchTo,
+		OnTabClosed:   d.closeTab,
+		OnAction:      d.handleAction,
 	}
 
 	pod, err := NewPod(opts, whistles)
@@ -80,7 +93,7 @@ func (d *Dolphin) Run() {
 }
 
 func (d *Dolphin) handleReady() {
-	d.pod.SetTitle("Dolphin")
+	d.newTab()
 	if d.startURL != "" {
 		d.handleSubmitURL(d.startURL)
 		return
@@ -111,32 +124,150 @@ func (d *Dolphin) handleSubmitURL(input string) {
 
 func (d *Dolphin) saveBookmark(name string) {
 	name = strings.ToLower(strings.TrimSpace(name))
-	if d.currentURL == "" || d.currentURL == "about:blank" {
+	url := d.tabs[d.activeTab].url
+	if isBlank(url) {
 		d.pod.SetTitle("Dolphin — nothing to bookmark")
 		return
 	}
-	if err := AddBuoy(d.cove.BookmarksFile(), name, d.currentURL); err != nil {
+	if err := AddBuoy(d.cove.BookmarksFile(), name, url); err != nil {
 		d.pod.SetTitle("Dolphin — " + err.Error())
 		return
 	}
-	d.buoys[name] = d.currentURL
-	d.pod.SetURLBar(d.currentURL)
+	d.buoys[name] = url
+	d.pod.SetURLBar(url)
 	d.pod.SetTitle("Dolphin — bookmarked as " + name)
 }
 
-func (d *Dolphin) handleURLChange(u string) {
-	d.currentURL = u
-	if u == "about:blank" {
-		d.pod.SetURLBar("")
+func (d *Dolphin) handleURLChange(id int, u string) {
+	i := d.indexOf(id)
+	if i < 0 {
 		return
 	}
-	d.pod.SetURLBar(u)
+	d.tabs[i].url = u
+	if i == d.activeTab {
+		d.showURL()
+	}
 }
 
-func (d *Dolphin) handleTitleChange(title string) {
+func (d *Dolphin) handleTitleChange(id int, title string) {
+	i := d.indexOf(id)
+	if i < 0 {
+		return
+	}
+	d.tabs[i].title = title
+	if i == d.activeTab {
+		d.showTitle()
+	}
+	d.showTabs()
+}
+
+func (d *Dolphin) handleTabOpened(id int, inBackground bool) {
+	d.tabs = append(d.tabs, &Tab{id: id})
+	if inBackground {
+		d.showTabs()
+		return
+	}
+	d.switchTo(len(d.tabs) - 1)
+}
+
+func (d *Dolphin) handleAction(name string) {
+	switch name {
+	case "new_tab":
+		d.newTab()
+		d.pod.LoadURL("about:blank")
+	case "close_tab":
+		d.closeTab(d.tabs[d.activeTab].id)
+	case "reopen_tab":
+		d.reopenTab()
+	case "next_tab":
+		d.switchTo((d.activeTab + 1) % len(d.tabs))
+	case "previous_tab":
+		d.switchTo((d.activeTab + len(d.tabs) - 1) % len(d.tabs))
+	}
+}
+
+func (d *Dolphin) newTab() {
+	d.handleTabOpened(d.pod.NewTab(), false)
+}
+
+func (d *Dolphin) switchTo(index int) {
+	d.activeTab = index
+	d.pod.SwitchTab(d.tabs[index].id)
+	d.showURL()
+	d.showTitle()
+	d.showTabs()
+}
+
+func (d *Dolphin) closeTab(id int) {
+	i := d.indexOf(id)
+	if i < 0 {
+		return
+	}
+	if u := d.tabs[i].url; !isBlank(u) {
+		d.closedURLs = append(d.closedURLs, u)
+	}
+	wasActive := i == d.activeTab
+	d.tabs = slices.Delete(d.tabs, i, i+1)
+	if i < d.activeTab {
+		d.activeTab--
+	}
+	if len(d.tabs) > 0 {
+		if wasActive {
+			d.switchTo(min(i, len(d.tabs)-1))
+		} else {
+			d.showTabs()
+		}
+	}
+	d.pod.CloseTab(id)
+}
+
+func (d *Dolphin) reopenTab() {
+	last := len(d.closedURLs) - 1
+	if last < 0 {
+		return
+	}
+	url := d.closedURLs[last]
+	d.closedURLs = d.closedURLs[:last]
+	d.newTab()
+	d.pod.LoadURL(url)
+}
+
+func (d *Dolphin) indexOf(id int) int {
+	return slices.IndexFunc(d.tabs, func(t *Tab) bool { return t.id == id })
+}
+
+func (d *Dolphin) showURL() {
+	url := d.tabs[d.activeTab].url
+	if isBlank(url) {
+		url = ""
+	}
+	d.pod.SetURLBar(url)
+}
+
+func (d *Dolphin) showTitle() {
+	title := d.tabs[d.activeTab].title
 	if title == "" {
 		d.pod.SetTitle("Dolphin")
 		return
 	}
 	d.pod.SetTitle(title + " — Dolphin")
+}
+
+func (d *Dolphin) showTabs() {
+	titles := make([]string, len(d.tabs))
+	for i, tab := range d.tabs {
+		switch {
+		case tab.title != "":
+			titles[i] = tab.title
+		case !isBlank(tab.url):
+			titles[i] = tab.url
+		default:
+			titles[i] = "New Tab"
+		}
+	}
+	d.pod.UpdateTabs(titles, d.activeTab)
+}
+
+func isBlank(url string) bool {
+	return url == "" || url == "about:blank"
 }

@@ -72,6 +72,8 @@ const (
 	idURLEdit  					= 104
 
 	barHeight 					= 32
+
+	onlyTab 						= 1
 )
 
 const titleSyncScript = `
@@ -204,13 +206,13 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		}
 		if p.whistles.OnURLChange != nil {
 			if src, err := sender.GetSource(); err == nil {
-				p.whistles.OnURLChange(src)
+				p.whistles.OnURLChange(onlyTab, src)
 			}
 		}
 	}
 	p.browser.MessageCallback = func(msg string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {
 		if pageTitle, ok := strings.CutPrefix(msg, "title:"); ok && p.whistles.OnTitleChange != nil {
-			p.whistles.OnTitleChange(pageTitle)
+			p.whistles.OnTitleChange(onlyTab, pageTitle)
 		}
 	}
 
@@ -389,6 +391,11 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	ret, _, _ := defWindowProcW.Call(hwnd, msg, wParam, lParam)
 	return ret
 }
+
+func (p *winPod) NewTab() int              { return onlyTab }
+func (p *winPod) SwitchTab(int)            {}
+func (p *winPod) CloseTab(int)             {}
+func (p *winPod) UpdateTabs([]string, int) {}
 
 func (p *winPod) LoadURL(url string) {
 	if !p.ready {
