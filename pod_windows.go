@@ -567,7 +567,7 @@ func (p *winPod) setUp(t *winTab) {
 		return
 	}
 	send := fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window)), () => {}, %s", t.keyPrefix, exposeMode)
-	t.addScript(p.opts.KeyScript(send), func() {
+	t.addScript(p.opts.KeyScript(send)+p.opts.PageScript, func() {
 		if t.view == view {
 			p.finishSetUp(t)
 		}

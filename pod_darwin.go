@@ -8,6 +8,7 @@ package main
 
 void podCreate(const char *cookies, bool saveHistory);
 void podSetKeys(const char *script);
+void podSetPageScript(const char *script);
 void podSetFilters(const char *dir, const char *id, const char *domains, const char *allowed);
 void podApplyFilters(void);
 void podWake(void);
@@ -59,6 +60,9 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 	activePod.setFilters(opts.BlockedDomains)
 	if opts.KeyScript != nil {
 		withCString(opts.KeyScript(sendToMac), func(script *C.char) { C.podSetKeys(script) })
+	}
+	if opts.PageScript != "" {
+		withCString(opts.PageScript, func(script *C.char) { C.podSetPageScript(script) })
 	}
 	return activePod, nil
 }

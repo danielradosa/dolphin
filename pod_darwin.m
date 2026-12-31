@@ -1067,6 +1067,14 @@ void podSetKeys(const char *script) {
 	[content addScriptMessageHandler:pod contentWorld:world name:@"dolphin"];
 }
 
+void podSetPageScript(const char *script) {
+	[pod.config.userContentController
+		addUserScript:[[WKUserScript alloc] initWithSource:text(script)
+		                                     injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+		                                  forMainFrameOnly:NO
+		                                    inContentWorld:WKContentWorld.pageWorld]];
+}
+
 void podSetFilters(const char *dir, const char *filterID, const char *domains, const char *allowed) {
 	pod.filterStore = [WKContentRuleListStore storeWithURL:[NSURL fileURLWithPath:text(dir) isDirectory:YES]];
 	pod.filterID = text(filterID);

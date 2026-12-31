@@ -90,6 +90,7 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		RequiresHTTPS:  skimmer.RequiresHTTPS,
 		ShouldBlock:    func(url, pageURL string) bool { return d.skimmer.ShouldBlock(url, pageURL) },
 		KeyScript:      tide.KeyScript,
+		PageScript:     tide.PageScript(),
 	}
 
 	whistles := Whistles{

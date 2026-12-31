@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,9 @@ const (
 	defaultList = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
 	maxListSize = 64 << 20
 )
+
+//go:embed youtube.js
+var youtubeScript string
 
 type Skimmer struct {
 	tide    Tide
@@ -68,6 +72,13 @@ func (t Tide) lists() []string {
 
 func (t Tide) adSites() []string {
 	return slices.Sorted(maps.Keys(t.AllowAds))
+}
+
+func (t Tide) PageScript() string {
+	if !t.Adblock || covers(t.AllowAds, "www.youtube.com") {
+		return ""
+	}
+	return youtubeScript
 }
 
 func (s *Skimmer) BlockedDomains() []string {

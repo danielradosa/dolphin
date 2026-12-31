@@ -35,6 +35,7 @@ type PodOptions struct {
 	AllowAds			[]string
 	ShouldBlock		func(url, pageURL string) bool
 	KeyScript			func(send string) string
+	PageScript		string
 }
 
 type Whistles struct {
