@@ -30,6 +30,21 @@ func loadConfig(t *testing.T, text string) (Tide, string) {
 	return tide, string(warnings)
 }
 
+func TestByteOrderMarkIsSkipped(t *testing.T) {
+	tide, warnings := loadConfig(t, "\ufeffhomepage = https://example.com\n")
+	if warnings != "" || tide.Homepage != "https://example.com" {
+		t.Errorf("warnings %q, homepage %q", warnings, tide.Homepage)
+	}
+
+	path := filepath.Join(t.TempDir(), "bookmarks")
+	if err := os.WriteFile(path, []byte("\ufeffgh https://github.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if buoys, err := LoadBuoys(path); err != nil || buoys["gh"] != "https://github.com" {
+		t.Errorf("bookmarks %v, error %v", buoys, err)
+	}
+}
+
 func TestEmptySettingsKeepDefaults(t *testing.T) {
 	tide, warnings := loadConfig(t, "homepage =\ndefault_search =\nsave_history =\nhttps_only =\nadblock =\ncookies =\n")
 	if warnings != "" || !reflect.DeepEqual(tide, DefaultTide()) {
