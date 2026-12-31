@@ -1,1 +1,165 @@
+# Dolphin
 
+A small web browser for macOS and Windows that you drive from the keyboard.
+
+It uses the web engine your computer already has (WebKit on macOS, WebView2 on Windows), blocks ads and trackers, and is set up with one plain text file.
+
+<p>
+  <a href="https://github.com/danielradosa/dolphin/releases/latest/download/dolphin.dmg"><kbd>&nbsp;<br>&nbsp;&nbsp;Download for macOS (.dmg)&nbsp;&nbsp;<br>&nbsp;</kbd></a>
+  &nbsp;
+  <a href="https://github.com/danielradosa/dolphin/releases/latest/download/dolphin.exe"><kbd>&nbsp;<br>&nbsp;&nbsp;Download for Windows (.exe)&nbsp;&nbsp;<br>&nbsp;</kbd></a>
+</p>
+
+## Install
+
+### macOS
+
+Needs macOS 13 or later, on Apple silicon or Intel.
+
+1. Open `dolphin.dmg` and drag Dolphin into Applications.
+2. Open Dolphin. The app is not signed with an Apple developer account, so macOS stops it the first time. Go to **System Settings > Privacy & Security** and click **Open Anyway**.
+
+### Windows
+
+Needs 64-bit Windows 10 or 11.
+
+1. Put `dolphin.exe` in any folder and open it. There is no installer.
+2. The file is not signed, so Windows may show a warning the first time. Click **More info**, then **Run anyway**.
+
+If Dolphin does not start on Windows 10, install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+### From source
+
+Needs [Go](https://go.dev/dl/) 1.27.5 or later. On macOS, run `xcode-select --install` first.
+
+```sh
+git clone https://github.com/danielradosa/dolphin.git
+cd dolphin
+go build
+```
+
+On Windows, use `go build -ldflags "-H=windowsgui"` to start it without a console window.
+
+## First start
+
+Press `o` to open the address bar, type `:filters` and press Enter. This downloads the block list. Reload the page and ads are blocked from then on. Run it again whenever you want a newer list.
+
+## Keys
+
+These work when you are not typing in a text field. Press `Esc` to leave a text field.
+
+| Key | What it does |
+|---|---|
+| `j` / `k` | Scroll down / up |
+| `f` | Show letters on links and buttons, then type them to click |
+| `F` | The same, but open the link in a new tab |
+| `o` | Open the address bar |
+| `/` | Find on the page |
+| `n` | Next match |
+| `t` / `x` | New tab / close tab |
+| `H` / `L` | Back / forward |
+
+These work everywhere:
+
+| macOS | Windows | What it does |
+|---|---|---|
+| `Cmd+L` | `Ctrl+L` | Address bar |
+| `Cmd+T` / `Cmd+W` | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
+| `Cmd+Shift+T` | `Ctrl+Shift+T` | Reopen the last closed tab |
+| `Cmd+1` to `Cmd+8` | `Ctrl+1` to `Ctrl+8` | Go to that tab |
+| `Cmd+9` | `Ctrl+9` | Go to the last tab |
+| `Ctrl+Tab` | `Ctrl+Tab` | Next tab, add `Shift` for the previous one |
+| `Cmd+R` | `Ctrl+R` | Reload |
+| `Cmd+F` | `Ctrl+F` | Find on the page |
+
+## Address bar
+
+| Type | What happens |
+|---|---|
+| `example.com` | Opens the site |
+| `some words` | Searches with your `default_search` |
+| `w dolphins` | Searches with your `search w` line |
+| `/words` | Finds the words on the page |
+| `:b name` | Bookmarks the page as `name` |
+| `name` | Opens that bookmark |
+| `:filters` | Downloads the block lists |
+
+## Config
+
+Dolphin works without a config file. To change something, create a file called `config`, with no extension, here:
+
+| System | File |
+|---|---|
+| macOS | `~/.config/dolphin/config` |
+| Windows | `%APPDATA%\dolphin\config` |
+
+The folder is made the first time Dolphin starts. Open the file in any text editor, for example Neovim:
+
+```sh
+nvim ~/.config/dolphin/config          # macOS
+nvim $env:APPDATA\dolphin\config       # Windows, in PowerShell
+```
+
+Restart Dolphin after a change. Your bookmarks are in the same folder, in a file called `bookmarks`, with one `name address` per line.
+
+### Example
+
+This has every setting. Copy it and change what you like. An empty value keeps the default, and comments need their own line.
+
+```ini
+# Page to open at start.
+# Default: a blank page
+homepage =
+
+# Where to search. Your words are added at the end.
+# Default: none, so searching is off until you set it
+default_search = https://google.com/search?q=
+
+# Keep a list of the pages you visited: yes or no.
+# Default: no
+save_history = yes
+
+# Open http pages as https: yes or no.
+# Default: yes
+https_only = no
+
+# Block ads and trackers: yes or no.
+# Default: yes
+adblock = yes
+
+# persistent: keep cookies
+# session: delete them when Dolphin closes
+# none: delete them after every page
+# Default: persistent
+cookies = persistent
+
+# The lines below have no "=" and can be used as many times as you like.
+
+# Block lists to use instead of the built-in one. Type :filters after a change.
+# Works with hosts files and with lists of ||example.com^ lines.
+blocklist https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.plus.txt
+
+# Do not block anything on this site.
+# allow_ads example.com
+
+# Allow http on this site when https_only is on.
+# allow_http example.com
+
+# Search one site by its short name, here "w dolphins".
+# search w https://en.wikipedia.org/w/index.php?search=
+# search yt https://www.youtube.com/results?search_query=
+
+# Set a key: bind <key> <action>. Capital letters are separate keys.
+# Actions: scroll_down, scroll_up, hints, hints_new_tab, focus_url, find,
+# find_next, new_tab, close_tab, reopen_tab, next_tab, previous_tab,
+# back, forward, reload, none
+# bind J next_tab
+# bind K previous_tab
+# bind u reopen_tab
+# bind r reload
+# bind x none
+```
+
+## License
+
+[MIT](LICENSE)
