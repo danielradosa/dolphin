@@ -519,7 +519,11 @@ func (p *winPod) setUp(t *winTab) {
 	}
 
 	t.on(viewAddNavigationStarting, func(args *comObject) { p.keepHTTPS(t, args) })
-	t.on(viewAddContentLoading, func(*comObject) { t.upgrades = 0 })
+	t.on(viewAddContentLoading, func(*comObject) {
+		if isWeb(t.url) {
+			t.upgrades = 0
+		}
+	})
 	t.on(viewAddSourceChanged, func(*comObject) { p.reportURL(t) })
 	t.on(viewAddNewWindowRequested, func(args *comObject) { p.openPopup(args) })
 	t.on(viewAddDocumentTitleChanged, func(*comObject) {
@@ -595,7 +599,7 @@ func (p *winPod) keepHTTPS(t *winTab, args *comObject) {
 	}
 	p.later(func() {
 		if t.ready {
-			t.browser.Eval("location.href = " + string(target))
+			_ = t.view.NavigateToString("<script>location.replace(" + string(target) + ")</script>")
 		}
 	})
 }

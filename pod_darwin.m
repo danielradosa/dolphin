@@ -7,6 +7,7 @@ static const CGFloat pad = 4;
 static const CGFloat controlHeight = 24;
 static const CGFloat buttonWidth = 32;
 static const CGFloat tabStripHeight = 28;
+static const NSTimeInterval newTabClickLifetime = 2;
 static const NSUInteger maxRulesPerFilter = 100000;
 
 enum {
@@ -34,6 +35,7 @@ enum {
 @property(strong) TabView *web;
 @property int lastTab;
 @property BOOL openingInBackground;
+@property NSTimeInterval newTabClick;
 @property(copy) NSString *cookies;
 @property BOOL saveHistory;
 @property(strong) WKContentRuleListStore *filterStore;
@@ -119,9 +121,26 @@ static void wipeSavedCookies(void) {
 }
 
 - (void)runAction:(NSMenuItem *)item {
-	if (self.ready) {
+	if (self.ready && !self.window.attachedSheet) {
 		podTabEvent(chars(item.representedObject), 0);
 	}
+}
+
+- (void)watchNewTabClicks {
+	[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskOtherMouseUp
+	                                      handler:^NSEvent *(NSEvent *event) {
+		BOOL command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
+		if (command || event.type == NSEventTypeOtherMouseUp) {
+			self.newTabClick = event.timestamp;
+		}
+		return event;
+	}];
+}
+
+- (BOOL)takeNewTabClick {
+	BOOL recent = NSProcessInfo.processInfo.systemUptime - self.newTabClick < newTabClickLifetime;
+	self.newTabClick = 0;
+	return recent;
 }
 
 - (void)buildWindow {
@@ -443,7 +462,8 @@ static void wipeSavedCookies(void) {
 	NSURL *url = action.request.URL;
 	BOOL commandClick = (action.modifierFlags & NSEventModifierFlagCommand) != 0;
 	BOOL middleClick = action.buttonNumber > 1;
-	if (action.navigationType == WKNavigationTypeLinkActivated && (commandClick || middleClick)) {
+	BOOL wantsNewTab = action.navigationType == WKNavigationTypeLinkActivated && (commandClick || middleClick);
+	if (wantsNewTab && [self takeNewTabClick]) {
 		decide(WKNavigationActionPolicyCancel, preferences);
 		[self openInBackground:action from:web];
 		return;
@@ -544,9 +564,13 @@ static void wipeSavedCookies(void) {
 	dispatch_async(dispatch_get_main_queue(), ^{ podTabEvent("closed", tab); });
 }
 
+- (NSString *)nameOf:(WKFrameInfo *)frame {
+	return frame.securityOrigin.host.length ? frame.securityOrigin.host : @"Unknown page";
+}
+
 - (NSAlert *)alert:(NSString *)message from:(WKFrameInfo *)frame {
 	NSAlert *alert = [NSAlert new];
-	alert.messageText = frame.securityOrigin.host.length ? frame.securityOrigin.host : @"This page";
+	alert.messageText = [self nameOf:frame];
 	alert.informativeText = message;
 	[alert addButtonWithTitle:@"OK"];
 	return alert;
@@ -556,6 +580,10 @@ static void wipeSavedCookies(void) {
 	runJavaScriptAlertPanelWithMessage:(NSString *)message
 	                  initiatedByFrame:(WKFrameInfo *)frame
 	                 completionHandler:(void (^)(void))done {
+	if (web != self.web) {
+		done();
+		return;
+	}
 	[[self alert:message from:frame] beginSheetModalForWindow:self.window
 	                                        completionHandler:^(NSModalResponse response) { done(); }];
 }
@@ -564,6 +592,10 @@ static void wipeSavedCookies(void) {
 	runJavaScriptConfirmPanelWithMessage:(NSString *)message
 	                    initiatedByFrame:(WKFrameInfo *)frame
 	                   completionHandler:(void (^)(BOOL))done {
+	if (web != self.web) {
+		done(NO);
+		return;
+	}
 	NSAlert *alert = [self alert:message from:frame];
 	[alert addButtonWithTitle:@"Cancel"];
 	[alert beginSheetModalForWindow:self.window
@@ -575,6 +607,10 @@ static void wipeSavedCookies(void) {
 	                          defaultText:(NSString *)defaultText
 	                     initiatedByFrame:(WKFrameInfo *)frame
 	                    completionHandler:(void (^)(NSString *))done {
+	if (web != self.web) {
+		done(nil);
+		return;
+	}
 	NSAlert *alert = [self alert:prompt from:frame];
 	[alert addButtonWithTitle:@"Cancel"];
 	NSTextField *input = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 240, controlHeight)];
@@ -591,7 +627,12 @@ static void wipeSavedCookies(void) {
 	runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
 	          initiatedByFrame:(WKFrameInfo *)frame
 	         completionHandler:(void (^)(NSArray<NSURL *> *))done {
+	if (web != self.web) {
+		done(nil);
+		return;
+	}
 	NSOpenPanel *panel = [NSOpenPanel openPanel];
+	panel.message = [NSString stringWithFormat:@"Choose a file for %@", [self nameOf:frame]];
 	panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
 	panel.canChooseDirectories = parameters.allowsDirectories;
 	[panel beginSheetModalForWindow:self.window
@@ -617,6 +658,7 @@ void podCreate(const char *cookies, bool saveHistory) {
 	}
 	[pod buildMenu];
 	[pod buildWindow];
+	[pod watchNewTabClicks];
 }
 
 void podSetFilters(const char *dir, const char *filterID, const char *domains) {
