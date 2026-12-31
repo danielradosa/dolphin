@@ -118,7 +118,7 @@ func LoadTide(path string) (Tide, error) {
 			v := strings.ToLower(val)
 			if v == "persistent" || v == "session" || v == "none" {
 				t.Cookies = v
-			} else {
+			} else if v != "" {
 				fmt.Fprintf(os.Stderr, "dolphin: config line %d: cookies must be persistent, session, or none\n", lineNum)
 			}
 		default:
