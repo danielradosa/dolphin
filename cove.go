@@ -52,8 +52,10 @@ func (c Cove) ConfigFile()		string { return filepath.Join(c.Config, "config") }
 func (c Cove) BookmarksFile()	string { return filepath.Join(c.Config, "bookmarks") }
 func (c Cove) EngineDataDir() string { return filepath.Join(c.Data, "engine") }
 
+func (c Cove) FiltersDir() string { return filepath.Join(c.Cache, "filters") }
+
 func (c Cove) EnsureDirs() error {
-	for _, dir := range []string{c.Config, c.Cache, c.Data, c.EngineDataDir()} {
+	for _, dir := range []string{c.Config, c.Cache, c.Data, c.EngineDataDir(), c.FiltersDir()} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}

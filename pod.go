@@ -14,6 +14,9 @@ type PodOptions struct {
 	DataDir				string
 	SaveHistory		bool
 	Cookies				string
+	FiltersDir		string
+	BlockedDomains	[]string
+	RequiresHTTPS	func(url string) bool
 }
 
 type Whistles struct {

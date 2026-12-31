@@ -36,7 +36,7 @@ func Locate(input string, tide Tide, buoys map[string]string) (string, error) {
 	}
 
 	if !strings.ContainsAny(input, " \t") {
-		if isLocalhost(lower) {
+		if tide.AllowsHTTP(hostOf("http://" + input)) {
 			return "http://" + input, nil
 		}
 		if strings.Contains(input, ".") &&

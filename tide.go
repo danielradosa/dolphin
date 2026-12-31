@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 )
@@ -14,6 +15,8 @@ type Tide struct {
 	Cookies				string // "persistent", "session", "none"
 	HTTPSOnly			bool
 	Adblock				bool
+	AllowHTTP			map[string]bool
+	Blocklists		[]string
 	Searches			map[string]string // prefix -> search URL
 }
 
@@ -25,6 +28,7 @@ func DefaultTide() Tide {
 		Cookies:				"persistent",
 		HTTPSOnly:			true,
 		Adblock:				true,
+		AllowHTTP:			make(map[string]bool),
 		Searches:				make(map[string]string),
 	}
 }
@@ -58,6 +62,17 @@ func LoadTide(path string) (Tide, error) {
 				fmt.Fprintf(os.Stderr, "dolphin: config line %d: expected 'search <prefix> <url>'\n", lineNum)
 			}
 			continue
+		}
+
+		if fields := strings.Fields(line); len(fields) == 2 {
+			switch fields[0] {
+			case "allow_http":
+				t.AllowHTTP[strings.ToLower(fields[1])] = true
+				continue
+			case "blocklist":
+				t.Blocklists = append(t.Blocklists, fields[1])
+				continue
+			}
 		}
 
 		key, val, ok := strings.Cut(line, "=")
@@ -94,6 +109,14 @@ func LoadTide(path string) (Tide, error) {
 	}
 
 	return t, scanner.Err()
+}
+
+func (t Tide) AllowsHTTP(host string) bool {
+	name, _, err := net.SplitHostPort(host)
+	if err != nil {
+		name = strings.Trim(host, "[]")
+	}
+	return isLocalhost(host) || t.AllowHTTP[host] || t.AllowHTTP[name]
 }
 
 func parseBool(s string, fallback bool) bool {

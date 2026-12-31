@@ -6,6 +6,14 @@ static const CGFloat barHeight = 36;
 static const CGFloat pad = 4;
 static const CGFloat controlHeight = 24;
 static const CGFloat buttonWidth = 32;
+static const NSUInteger maxRulesPerFilter = 100000;
+
+enum {
+	webKitCannotShowURL = 101,
+	webKitPolicyCancelled = 102,
+	webKitContentBlocked = 104,
+	webKitMediaTookOver = 204,
+};
 
 @interface MacPod : NSObject <NSApplicationDelegate, NSTextFieldDelegate, WKNavigationDelegate, WKUIDelegate>
 @property(strong) NSWindow *window;
@@ -14,6 +22,11 @@ static const CGFloat buttonWidth = 32;
 @property(strong) NSURL *pageURL;
 @property(copy) NSString *cookies;
 @property BOOL saveHistory;
+@property(strong) WKContentRuleListStore *filterStore;
+@property(copy) NSString *filterID;
+@property(copy) NSArray<NSString *> *blockedDomains;
+@property BOOL ready;
+@property BOOL showingError;
 @property BOOL typing;
 @property BOOL submitting;
 @end
@@ -148,13 +161,83 @@ static void wipeSavedCookies(void) {
 	[self.window makeKeyAndOrderFront:nil];
 	[NSApp activateIgnoringOtherApps:YES];
 
+	[self applyCookiePolicy:^{
+		[self applyFilters:^{
+			self.ready = YES;
+			podReady();
+		}];
+	}];
+}
+
+- (void)applyCookiePolicy:(void (^)(void))done {
 	if (![self.cookies isEqualToString:@"none"]) {
-		podReady();
+		done();
 		return;
 	}
 	[self.web.configuration.websiteDataStore.httpCookieStore
 		setCookiePolicy:WKCookiePolicyDisallow
-		completionHandler:^{ podReady(); }];
+		completionHandler:done];
+}
+
+- (void)applyFilters:(void (^)(void))done {
+	NSMutableSet *current = [NSMutableSet new];
+	dispatch_group_t group = dispatch_group_create();
+	for (NSUInteger start = 0; start < self.blockedDomains.count; start += maxRulesPerFilter) {
+		NSRange range = NSMakeRange(start, MIN(maxRulesPerFilter, self.blockedDomains.count - start));
+		NSString *name = [NSString stringWithFormat:@"%@-%lu", self.filterID, start];
+		[current addObject:name];
+		dispatch_group_enter(group);
+		[self filterNamed:name domains:range done:^(WKContentRuleList *filter, NSError *error) {
+			if (filter) {
+				[self.web.configuration.userContentController addContentRuleList:filter];
+			} else {
+				fprintf(stderr, "dolphin: ad blocker error: %s\n", error.localizedDescription.UTF8String);
+			}
+			dispatch_group_leave(group);
+		}];
+	}
+	dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+		[self removeFiltersExcept:current];
+		done();
+	});
+}
+
+- (void)filterNamed:(NSString *)name
+            domains:(NSRange)range
+               done:(void (^)(WKContentRuleList *, NSError *))done {
+	[self.filterStore lookUpContentRuleListForIdentifier:name completionHandler:^(WKContentRuleList *saved, NSError *error) {
+		if (saved) {
+			done(saved, nil);
+			return;
+		}
+		self.window.title = @"Dolphin — preparing the ad blocker";
+		[self.filterStore compileContentRuleListForIdentifier:name
+		                               encodedContentRuleList:[self rulesForDomains:range]
+		                                    completionHandler:done];
+	}];
+}
+
+- (NSString *)rulesForDomains:(NSRange)range {
+	NSMutableArray *rules = [NSMutableArray arrayWithCapacity:range.length];
+	for (NSString *domain in [self.blockedDomains subarrayWithRange:range]) {
+		NSString *host = [domain stringByReplacingOccurrencesOfString:@"." withString:@"\\."];
+		[rules addObject:@{
+			@"trigger" : @{ @"url-filter" : [NSString stringWithFormat:@"^[^:]+://+([^:/]+\\.)?%@[:/]", host] },
+			@"action" : @{ @"type" : @"block" }
+		}];
+	}
+	NSData *json = [NSJSONSerialization dataWithJSONObject:rules options:0 error:nil];
+	return [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+}
+
+- (void)removeFiltersExcept:(NSSet *)current {
+	[self.filterStore getAvailableContentRuleListIdentifiers:^(NSArray<NSString *> *names) {
+		for (NSString *name in names) {
+			if (![current containsObject:name]) {
+				[self.filterStore removeContentRuleListForIdentifier:name completionHandler:^(NSError *error) {}];
+			}
+		}
+	}];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
@@ -168,6 +251,7 @@ static void wipeSavedCookies(void) {
 }
 
 - (BOOL)load:(NSString *)address {
+	self.showingError = NO;
 	NSURL *url = [NSURL URLWithString:address];
 	if (!url) {
 		return NO;
@@ -181,6 +265,9 @@ static void wipeSavedCookies(void) {
 }
 
 - (void)submit {
+	if (!self.ready) {
+		return;
+	}
 	self.typing = NO;
 	self.submitting = YES;
 	podSubmitURL(chars(self.urlBar.stringValue));
@@ -232,25 +319,68 @@ static void wipeSavedCookies(void) {
 	}
 }
 
+- (void)webView:(WKWebView *)web
+	decidePolicyForNavigationAction:(WKNavigationAction *)action
+	                    preferences:(WKWebpagePreferences *)preferences
+	                decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decide {
+	if (@available(macOS 15.2, *)) {
+		if (podRequiresHTTPS(chars(action.request.URL.absoluteString))) {
+			preferences.preferredHTTPSNavigationPolicy = WKWebpagePreferencesUpgradeToHTTPSPolicyErrorOnFailure;
+		}
+	}
+	decide(WKNavigationActionPolicyAllow, preferences);
+}
+
+- (void)webView:(WKWebView *)web
+	decidePolicyForNavigationResponse:(WKNavigationResponse *)response
+	                  decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
+	NSURL *url = response.response.URL;
+	if (response.forMainFrame && [url.scheme isEqualToString:@"http"] && podRequiresHTTPS(chars(url.absoluteString))) {
+		decide(WKNavigationResponsePolicyCancel);
+		[self showError:@"This page only came over http, so Dolphin did not open it." at:url suggestHTTP:YES];
+		return;
+	}
+	decide(response.canShowMIMEType ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+}
+
 - (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
+	self.showingError = NO;
 	self.pageURL = web.URL;
 	[self showPageURL];
 }
 
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
 	NSURL *url = error.userInfo[NSURLErrorFailingURLErrorKey];
-	BOOL showable = [error.domain isEqualToString:NSURLErrorDomain] &&
-		error.code != NSURLErrorCancelled && error.code != NSURLErrorUnsupportedURL;
-	if (!url || !showable) {
+	BOOL network = [error.domain isEqualToString:NSURLErrorDomain];
+	NSArray *silent = network
+		? @[ @(NSURLErrorCancelled), @(NSURLErrorUnsupportedURL) ]
+		: @[ @(webKitCannotShowURL), @(webKitPolicyCancelled), @(webKitMediaTookOver) ];
+	if (!url || self.showingError || [silent containsObject:@(error.code)]) {
 		[self showPageURL];
 		return;
 	}
-	NSString *reason = CFBridgingRelease(CFXMLCreateStringByEscapingEntities(
-		NULL, (__bridge CFStringRef)error.localizedDescription, NULL));
+	BOOL noHTTPS = network
+		? error.code == NSURLErrorSecureConnectionFailed || error.code == NSURLErrorCannotConnectToHost
+		: error.code != webKitContentBlocked;
+	[self showError:error.localizedDescription at:url suggestHTTP:noHTTPS];
+}
+
+- (void)showError:(NSString *)reason at:(NSURL *)url suggestHTTP:(BOOL)suggestHTTP {
+	if (podRequiresHTTPS(chars(url.absoluteString))) {
+		if (suggestHTTP) {
+			reason = [reason stringByAppendingFormat:
+				@"\n\nIf this site has no https, add this line to your config and restart Dolphin:\nallow_http %@", url.host];
+		}
+		NSURLComponents *secure = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+		secure.scheme = @"https";
+		url = secure.URL ?: url;
+	}
+	NSString *body = CFBridgingRelease(CFXMLCreateStringByEscapingEntities(NULL, (__bridge CFStringRef)reason, NULL));
 	NSString *page = [NSString stringWithFormat:
 		@"<meta name=color-scheme content='light dark'><title>Can't open page</title>"
-		@"<body style='font:16px system-ui;margin:4em'>%@", reason];
-	[web loadSimulatedRequest:[NSURLRequest requestWithURL:url] responseHTMLString:page];
+		@"<body style='font:16px system-ui;margin:4em;white-space:pre-line'>%@", body];
+	self.showingError = YES;
+	[self.web loadSimulatedRequest:[NSURLRequest requestWithURL:url] responseHTMLString:page];
 }
 
 - (WKWebView *)webView:(WKWebView *)web
@@ -341,6 +471,12 @@ void podCreate(const char *cookies, bool saveHistory) {
 	}
 	[pod buildMenu];
 	[pod buildWindow];
+}
+
+void podSetFilters(const char *dir, const char *filterID, const char *domains) {
+	pod.filterStore = [WKContentRuleListStore storeWithURL:[NSURL fileURLWithPath:text(dir) isDirectory:YES]];
+	pod.filterID = text(filterID);
+	pod.blockedDomains = [text(domains) componentsSeparatedByString:@"\n"];
 }
 
 void podRun(void) {

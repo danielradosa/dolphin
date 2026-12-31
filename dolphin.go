@@ -15,18 +15,26 @@ type Dolphin struct {
 	currentURL string
 }
 
-func NewDolphin(startURL string) (*Dolphin, error) {
+func openConfig() (Cove, Tide, error) {
 	cove, err := OpenCove()
 	if err != nil {
-		return nil, err
+		return Cove{}, Tide{}, err
 	}
 	if err := cove.EnsureDirs(); err != nil {
-		return nil, err
+		return Cove{}, Tide{}, err
 	}
 
 	tide, err := LoadTide(cove.ConfigFile())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dolphin: config error:", err)
+	}
+	return cove, tide, nil
+}
+
+func NewDolphin(startURL string) (*Dolphin, error) {
+	cove, tide, err := openConfig()
+	if err != nil {
+		return nil, err
 	}
 
 	buoys, err := LoadBuoys(cove.BookmarksFile())
@@ -42,10 +50,14 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		startURL: startURL,
 	}
 
+	skimmer := LoadSkimmer(cove.FiltersDir(), tide)
 	opts := PodOptions{
-		DataDir:     cove.EngineDataDir(),
-		SaveHistory: tide.SaveHistory,
-		Cookies:     tide.Cookies,
+		DataDir:        cove.EngineDataDir(),
+		SaveHistory:    tide.SaveHistory,
+		Cookies:        tide.Cookies,
+		FiltersDir:     cove.FiltersDir(),
+		BlockedDomains: skimmer.BlockedDomains(),
+		RequiresHTTPS:  skimmer.RequiresHTTPS,
 	}
 
 	whistles := Whistles{

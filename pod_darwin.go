@@ -7,6 +7,7 @@ package main
 #include <stdlib.h>
 
 void podCreate(const char *cookies, bool saveHistory);
+void podSetFilters(const char *dir, const char *id, const char *domains);
 void podRun(void);
 bool podLoadURL(const char *url);
 void podBack(void);
@@ -17,20 +18,40 @@ void podSetTitle(const char *title);
 */
 import "C"
 
-import "unsafe"
+import (
+	"crypto/sha256"
+	"fmt"
+	"strings"
+	"unsafe"
+)
 
 type macPod struct {
+	opts     PodOptions
 	whistles Whistles
 }
 
 var activePod *macPod
 
 func NewPod(opts PodOptions, w Whistles) (Pod, error) {
-	activePod = &macPod{whistles: w}
+	activePod = &macPod{opts: opts, whistles: w}
 	withCString(opts.Cookies, func(cookies *C.char) {
 		C.podCreate(cookies, C.bool(opts.SaveHistory))
 	})
+	activePod.setFilters()
 	return activePod, nil
+}
+
+func (p *macPod) setFilters() {
+	if len(p.opts.BlockedDomains) == 0 {
+		return
+	}
+	domains := strings.Join(p.opts.BlockedDomains, "\n")
+	id := fmt.Sprintf("%x", sha256.Sum256([]byte(domains)))
+	withCString(p.opts.FiltersDir, func(dir *C.char) {
+		withCString(id, func(id *C.char) {
+			withCString(domains, func(domains *C.char) { C.podSetFilters(dir, id, domains) })
+		})
+	})
 }
 
 func withCString(s string, use func(*C.char)) {
@@ -66,6 +87,12 @@ func podReady() {
 	if f := activePod.whistles.OnReady; f != nil {
 		f()
 	}
+}
+
+//export podRequiresHTTPS
+func podRequiresHTTPS(url *C.char) C.bool {
+	f := activePod.opts.RequiresHTTPS
+	return C.bool(f != nil && f(C.GoString(url)))
 }
 
 //export podSubmitURL
