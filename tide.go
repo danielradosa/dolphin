@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -37,19 +38,31 @@ func DefaultTide() Tide {
 }
 
 func LoadTide(path string) (Tide, error) {
-	t := DefaultTide()
-
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
-		return t, nil
+		return DefaultTide(), nil
 	}
 	if err != nil {
-		return t, err
+		return DefaultTide(), err
 	}
 	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
+	t, problems, err := readTide(f)
+	for _, problem := range problems {
+		fmt.Fprintln(os.Stderr, "dolphin: config", problem)
+	}
+	return t, err
+}
+
+func readTide(from io.Reader) (Tide, []string, error) {
+	t := DefaultTide()
+	var problems []string
 	lineNum := 0
+	warn := func(format string, args ...any) {
+		problems = append(problems, fmt.Sprintf("line %d: ", lineNum)+fmt.Sprintf(format, args...))
+	}
+
+	scanner := bufio.NewScanner(from)
 	for scanner.Scan() {
 		lineNum++
 		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\ufeff"))
@@ -62,14 +75,14 @@ func LoadTide(path string) (Tide, error) {
 			if len(fields) >= 3 {
 				t.Searches[strings.ToLower(fields[1])] = fields[2]
 			} else {
-				fmt.Fprintf(os.Stderr, "dolphin: config line %d: expected 'search <prefix> <url>'\n", lineNum)
+				warn("expected 'search <prefix> <url>'")
 			}
 			continue
 		}
 
 		if fields := strings.Fields(line); len(fields) == 3 && fields[0] == "bind" {
 			if err := t.bind(fields[1], fields[2]); err != nil {
-				fmt.Fprintf(os.Stderr, "dolphin: config line %d: %v\n", lineNum, err)
+				warn("%v", err)
 			}
 			continue
 		}
@@ -87,7 +100,7 @@ func LoadTide(path string) (Tide, error) {
 				if isDomain(host) {
 					t.AllowAds[host] = struct{}{}
 				} else {
-					fmt.Fprintf(os.Stderr, "dolphin: config line %d: allow_ads needs a site like example.com, not %q\n", lineNum, fields[1])
+					warn("allow_ads needs a site like example.com, not %q", fields[1])
 				}
 				continue
 			}
@@ -95,7 +108,7 @@ func LoadTide(path string) (Tide, error) {
 
 		key, val, ok := strings.Cut(line, "=")
 		if !ok {
-			fmt.Fprintf(os.Stderr, "dolphin: config line %d: ignoring %q\n", lineNum, line)
+			warn("ignoring %q", line)
 			continue
 		}
 		key = strings.ToLower(strings.TrimSpace(key))
@@ -119,14 +132,14 @@ func LoadTide(path string) (Tide, error) {
 			if v == "persistent" || v == "session" || v == "none" {
 				t.Cookies = v
 			} else if v != "" {
-				fmt.Fprintf(os.Stderr, "dolphin: config line %d: cookies must be persistent, session, or none\n", lineNum)
+				warn("cookies must be persistent, session, or none")
 			}
 		default:
-			fmt.Fprintf(os.Stderr, "dolphin: config line %d: unknown setting %q\n", lineNum, key)
+			warn("unknown setting %q", key)
 		}
 	}
 
-	return t, scanner.Err()
+	return t, problems, scanner.Err()
 }
 
 func (t Tide) AllowsHTTP(host string) bool {

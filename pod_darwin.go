@@ -38,6 +38,8 @@ import (
 	"unsafe"
 )
 
+const pagePrefix = "dolphin://"
+
 const sendToMac = `action => webkit.messageHandlers.dolphin.postMessage(action),
   mode => webkit.messageHandlers.dolphin.postMessage("mode_" + mode),
   () => {}`
@@ -175,6 +177,20 @@ func podReady() {
 func podRequiresHTTPS(url *C.char) C.bool {
 	f := activePod.opts.RequiresHTTPS
 	return C.bool(f != nil && f(C.GoString(url)))
+}
+
+//export podPage
+func podPage(url *C.char) *C.char {
+	return C.CString(activePod.opts.Page(C.GoString(url)))
+}
+
+//export podTakeSetting
+func podTakeSetting(url *C.char) C.bool {
+	query, ok := strings.CutPrefix(C.GoString(url), activePod.opts.Pages+"set?")
+	if ok {
+		activePod.whistles.OnSetting(query)
+	}
+	return C.bool(ok)
 }
 
 //export podSubmitURL

@@ -2,7 +2,7 @@
 
 A small web browser for macOS and Windows that you drive from the keyboard.
 
-It uses the web engine your computer already has (WebKit on macOS, WebView2 on Windows), blocks ads and trackers, and is set up with one plain text file.
+It uses the web engine your computer already has (WebKit on macOS, WebView2 on Windows), blocks ads and trackers, and keeps its settings in one plain text file.
 
 <p>
   <a href="https://github.com/danielradosa/dolphin/releases/latest/download/dolphin.dmg"><kbd>&nbsp;<br>&nbsp;&nbsp;Download for macOS (.dmg)&nbsp;&nbsp;<br>&nbsp;</kbd></a>
@@ -85,24 +85,30 @@ These work everywhere:
 | `:b name` | Bookmarks the page as `name` |
 | `name` | Opens that bookmark |
 | `:filters` | Downloads the block lists now |
+| `dolphin:settings` | Opens the settings |
+| `dolphin:blank` | Opens an empty page |
 
-## Config
+## Settings
 
-Dolphin works without a config file. To change something, create a file called `config`, with no extension, here:
+Type `dolphin:settings` in the address bar. Changes are saved right away, and the page tells you when one needs a restart.
+
+## Config file
+
+The settings page writes to a plain text file, which you can also edit yourself. It is called `config`, with no extension:
 
 | System | File |
 |---|---|
 | macOS | `~/.config/dolphin/config` |
 | Windows | `%APPDATA%\dolphin\config` |
 
-The folder is made the first time Dolphin starts. Open the file in any text editor, for example Neovim:
+The folder is made the first time Dolphin starts, and the file when you change your first setting. You can also make it yourself. Open it in any text editor, for example Neovim:
 
 ```sh
 nvim ~/.config/dolphin/config          # macOS
 nvim $env:APPDATA\dolphin\config       # Windows, in PowerShell
 ```
 
-Restart Dolphin after a change. Your bookmarks are in the same folder, in a file called `bookmarks`, with one `name address` per line.
+Restart Dolphin after you edit the file. The settings page leaves your own comments in it alone. Your bookmarks are in the same folder, in a file called `bookmarks`, with one `name address` per line.
 
 ### Example
 

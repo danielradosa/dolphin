@@ -36,6 +36,8 @@ type PodOptions struct {
 	ShouldBlock		func(url, pageURL string) bool
 	KeyScript			func(send string) string
 	PageScript		string
+	Pages					string // secret start of the addresses of dolphin's own pages
+	Page					func(url string) string
 }
 
 type Whistles struct {
@@ -49,4 +51,5 @@ type Whistles struct {
 	OnModeChange		func(tab int, mode string)
 	OnLoadingChange	func(tab int, loading bool)
 	OnAction				func(name string)
+	OnSetting				func(query string)
 }

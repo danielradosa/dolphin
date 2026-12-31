@@ -46,6 +46,23 @@ func (t Tide) bind(key, action string) error {
 	return nil
 }
 
+func (t Tide) ownBinds() []string {
+	defaults := DefaultBinds()
+	var lines []string
+	for key, action := range t.Binds {
+		if defaults[key] != action {
+			lines = append(lines, key+" "+action)
+		}
+	}
+	for key := range defaults {
+		if _, ok := t.Binds[key]; !ok {
+			lines = append(lines, key+" none")
+		}
+	}
+	slices.Sort(lines)
+	return lines
+}
+
 func (t Tide) KeyScript(send string) string {
 	keys, err := json.Marshal(t.Binds)
 	if err != nil {

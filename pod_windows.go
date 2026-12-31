@@ -104,6 +104,8 @@ const (
 	maxUpgrades    			= 5
 )
 
+const pagePrefix = "https://dolphin.invalid/"
+
 var browserArgs = []string{
 	"--disable-background-networking",
 	"--disable-component-update",
@@ -447,7 +449,7 @@ func (p *winPod) runQueue() {
 func (p *winPod) addTab() *winTab {
 	p.lastTab++
 	t := &winTab{id: p.lastTab}
-	t.keyPrefix = "https://dolphin.invalid/" + strings.ToLower(rand.Text()) + "/"
+	t.keyPrefix = pagePrefix + strings.ToLower(rand.Text()) + "/"
 	p.newBrowser(t)
 	p.tabs[t.id] = t
 	return t
@@ -586,6 +588,7 @@ func (p *winPod) finishSetUp(t *winTab) {
 	if t.popup != nil {
 		t.popup.setView(t.view)
 	}
+	t.servePages(p.environment, p.opts.Pages, p.opts.Page)
 	p.startBlocking(t)
 	if t.popup != nil {
 		t.popup.finish()
@@ -633,6 +636,11 @@ func (p *winPod) openPopup(from *winTab, args *comObject) {
 
 func (p *winPod) keepHTTPS(t *winTab, args *comObject) {
 	url := args.text(navigationGetURL)
+	if query, ok := strings.CutPrefix(url, p.opts.Pages+"set?"); ok {
+		args.vtbl[navigationPutCancel].Call(uintptr(unsafe.Pointer(args)), 1)
+		p.later(func() { p.whistles.OnSetting(query) })
+		return
+	}
 	t.opening = withoutFragment(url)
 	if !p.needsUpgrade(url) {
 		p.whistles.OnLoadingChange(t.id, true)

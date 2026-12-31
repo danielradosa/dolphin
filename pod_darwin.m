@@ -122,7 +122,7 @@ static NSColor *errorColor(void) {
 @end
 
 @interface MacPod : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, WKNavigationDelegate,
-                             WKUIDelegate, WKScriptMessageHandler>
+                             WKUIDelegate, WKScriptMessageHandler, WKURLSchemeHandler>
 @property(strong) NSWindow *window;
 @property(strong) FillView *addressBox;
 @property(strong) AddressField *urlBar;
@@ -615,8 +615,29 @@ static void wipeSavedCookies(void) {
 	[self runActionNamed:@"new_tab"];
 }
 
+- (void)webView:(WKWebView *)web startURLSchemeTask:(id<WKURLSchemeTask>)task {
+	char *html = podPage(chars(task.request.URL.absoluteString));
+	NSData *page = [text(html) dataUsingEncoding:NSUTF8StringEncoding];
+	free(html);
+	if (page.length == 0) {
+		[task didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorFileDoesNotExist userInfo:nil]];
+		return;
+	}
+	NSDictionary *headers = @{ @"Content-Type" : @"text/html; charset=utf-8", @"Cache-Control" : @"no-store" };
+	[task didReceiveResponse:[[NSHTTPURLResponse alloc] initWithURL:task.request.URL
+	                                                     statusCode:200
+	                                                    HTTPVersion:@"HTTP/1.1"
+	                                                   headerFields:headers]];
+	[task didReceiveData:page];
+	[task didFinish];
+}
+
+- (void)webView:(WKWebView *)web stopURLSchemeTask:(id<WKURLSchemeTask>)task {
+}
+
 - (WKWebViewConfiguration *)webConfiguration {
 	WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+	[config setURLSchemeHandler:self forURLScheme:@"dolphin"];
 	config.websiteDataStore = [self.cookies isEqualToString:@"persistent"]
 		? WKWebsiteDataStore.defaultDataStore
 		: WKWebsiteDataStore.nonPersistentDataStore;
@@ -854,6 +875,10 @@ static void wipeSavedCookies(void) {
 	                    preferences:(WKWebpagePreferences *)preferences
 	                decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decide {
 	NSURL *url = action.request.URL;
+	if (podTakeSetting(chars(url.absoluteString))) {
+		decide(WKNavigationActionPolicyCancel, preferences);
+		return;
+	}
 	BOOL commandClick = (action.modifierFlags & NSEventModifierFlagCommand) != 0;
 	BOOL middleClick = action.buttonNumber > 1;
 	BOOL wantsNewTab = action.navigationType == WKNavigationTypeLinkActivated && (commandClick || middleClick);

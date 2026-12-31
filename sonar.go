@@ -19,6 +19,9 @@ func Locate(input string, tide Tide, buoys map[string]string) (string, error) {
 	if input == "" || lower == blankName {
 		return blankPage, nil
 	}
+	if lower == settingsName {
+		return settingsName, nil
+	}
 
 	if !strings.ContainsAny(input, " \t") {
 		if target, ok := buoys[lower]; ok {

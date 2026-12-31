@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"fmt"
 	"os"
 	"slices"
@@ -36,6 +37,7 @@ type Dolphin struct {
 	updating   bool
 	pod        Pod
 	startURL   string
+	pages      string
 	tabs       []*Tab
 	activeTab  int
 	closedURLs []string
@@ -78,6 +80,7 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		skimmer:  skimmer,
 		blocked:  len(domains),
 		startURL: startURL,
+		pages:    pagePrefix + strings.ToLower(rand.Text()) + "/",
 	}
 
 	opts := PodOptions{
@@ -87,10 +90,12 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		FiltersDir:     cove.FiltersDir(),
 		BlockedDomains: domains,
 		AllowAds:       tide.adSites(),
-		RequiresHTTPS:  skimmer.RequiresHTTPS,
+		RequiresHTTPS:  func(url string) bool { return d.skimmer.RequiresHTTPS(url) },
 		ShouldBlock:    func(url, pageURL string) bool { return d.skimmer.ShouldBlock(url, pageURL) },
 		KeyScript:      tide.KeyScript,
 		PageScript:     tide.PageScript(),
+		Pages:          d.pages,
+		Page:           d.page,
 	}
 
 	whistles := Whistles{
@@ -102,6 +107,7 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		OnTabPicked:   d.pickTab,
 		OnTabClosed:   d.closeTab,
 		OnAction:      d.handleAction,
+		OnSetting:     d.handleSetting,
 
 		OnModeChange:    d.handleModeChange,
 		OnLoadingChange: d.handleLoadingChange,
@@ -156,7 +162,14 @@ func (d *Dolphin) handleSubmitURL(input string) {
 		d.pod.ShowMessage(err.Error(), true)
 		return
 	}
-	d.pod.LoadURL(target)
+	d.load(target)
+}
+
+func (d *Dolphin) load(url string) {
+	if url == settingsName {
+		url = d.pages + "settings"
+	}
+	d.pod.LoadURL(url)
 }
 
 func (d *Dolphin) updateFilters() {
@@ -172,9 +185,10 @@ func (d *Dolphin) updateFilters() {
 	d.showTitle()
 	d.pod.ShowMessage("Downloading the block list", false)
 
+	tide := d.tide
 	go func() {
-		err := UpdateFilters(d.cove.FiltersDir(), d.tide)
-		skimmer := LoadSkimmer(d.cove.FiltersDir(), d.tide)
+		err := UpdateFilters(d.cove.FiltersDir(), tide)
+		skimmer := LoadSkimmer(d.cove.FiltersDir(), tide)
 		domains := skimmer.BlockedDomains()
 		d.pod.Later(func() { d.useFilters(skimmer, domains, err) })
 	}()
@@ -236,6 +250,9 @@ func (d *Dolphin) handleURLChange(id int, u string) {
 	i := d.indexOf(id)
 	if i < 0 {
 		return
+	}
+	if u == d.pages+"settings" {
+		u = settingsName
 	}
 	d.tabs[i].url = u
 	if i == d.activeTab {
@@ -372,7 +389,7 @@ func (d *Dolphin) reopenTab() {
 	url := d.closedURLs[last]
 	d.closedURLs = d.closedURLs[:last]
 	d.newTab()
-	d.pod.LoadURL(url)
+	d.load(url)
 }
 
 func (d *Dolphin) indexOf(id int) int {

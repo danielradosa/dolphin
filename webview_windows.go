@@ -15,6 +15,7 @@ const (
 	comRelease        = 2
 
 	envCreateController = 3
+	envCreateResponse   = 4
 	controllerClose     = 24
 	deferralComplete    = 3
 
@@ -45,6 +46,8 @@ const (
 	exposeMode = `read => { window[Symbol.for("dolphin.mode")] = read; }`
 	askMode    = `window[Symbol.for("dolphin.mode")]?.() ?? ""`
 )
+
+var shCreateMemStream = windows.NewLazySystemDLL("shlwapi.dll").NewProc("SHCreateMemStream")
 
 var view22ID = windows.GUID{
 	Data1: 0xDB75DFC7,
@@ -235,6 +238,53 @@ func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shoul
 		edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
 		allRequestSources,
 	)
+}
+
+func (t *winTab) servePages(environment *edge.ICoreWebView2Environment, prefix string, page func(url string) string) {
+	if t.view.AddWebResourceRequestedFilter(prefix+"*", edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT) != nil {
+		return
+	}
+	t.on(viewAddWebResourceRequested, func(object *comObject) {
+		args := (*edge.ICoreWebView2WebResourceRequestedEventArgs)(unsafe.Pointer(object))
+		request, err := args.GetRequest()
+		if err != nil {
+			return
+		}
+		defer request.Release()
+		url, err := request.GetUri()
+		if err != nil || !strings.HasPrefix(url, prefix) {
+			return
+		}
+		if response := newPage(environment, page(url)); response != nil {
+			_ = args.PutResponse((*edge.ICoreWebView2WebResourceResponse)(unsafe.Pointer(response)))
+			response.release()
+		}
+	})
+}
+
+func newPage(environment *edge.ICoreWebView2Environment, html string) *comObject {
+	if html == "" {
+		return nil
+	}
+	reason, _ := windows.UTF16PtrFromString("OK")
+	headers, _ := windows.UTF16PtrFromString("Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store")
+	var body, response *comObject
+	stream, _, _ := shCreateMemStream.Call(uintptr(unsafe.Pointer(unsafe.StringData(html))), uintptr(len(html)))
+	if stream == 0 {
+		return nil
+	}
+	body = *(**comObject)(unsafe.Pointer(&stream))
+	defer body.release()
+	self := (*comObject)(unsafe.Pointer(environment))
+	self.vtbl[envCreateResponse].Call(
+		uintptr(unsafe.Pointer(self)),
+		stream,
+		200,
+		uintptr(unsafe.Pointer(reason)),
+		uintptr(unsafe.Pointer(headers)),
+		uintptr(unsafe.Pointer(&response)),
+	)
+	return response
 }
 
 func (t *winTab) pageOf(request string) string {
