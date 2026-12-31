@@ -1,37 +1,26 @@
 package main
 
 import (
-	"errors"
 	"net/url"
 	"strings"
 )
 
-const (
-	blankPage = "about:blank"
-	blankName = "dolphin:blank"
-)
-
-var ErrNoSearchEngine = errors.New("No search engine set. Add a default_search line to your config")
-
-func Locate(input string, tide Tide, buoys map[string]string) (string, error) {
+func Locate(input string, tide Tide, buoys map[string]string) string {
 	input = strings.TrimSpace(input)
 	lower := strings.ToLower(input)
-	if input == "" || lower == blankName {
-		return blankPage, nil
-	}
-	if lower == settingsName {
-		return settingsName, nil
+	if input == "" {
+		return blankName
 	}
 
 	if !strings.ContainsAny(input, " \t") {
 		if target, ok := buoys[lower]; ok {
-			return target, nil
+			return target
 		}
 	}
 
 	if prefix, query, hasQuery := strings.Cut(input, " "); hasQuery {
 		if base, ok := tide.Searches[strings.ToLower(prefix)]; ok {
-			return base + url.QueryEscape(strings.TrimSpace(query)), nil
+			return base + url.QueryEscape(strings.TrimSpace(query))
 		}
 	}
 
@@ -39,24 +28,30 @@ func Locate(input string, tide Tide, buoys map[string]string) (string, error) {
 		strings.HasPrefix(lower, "http://") ||
 		strings.HasPrefix(lower, "about:") ||
 		strings.HasPrefix(lower, "file://") {
-		return input, nil
+		return input
 	}
 
 	if !strings.ContainsAny(input, " \t") {
+		if strings.HasPrefix(lower, ownPrefix) {
+			if lower == blankName || lower == settingsName {
+				return lower
+			}
+			return ownPrefix + noPagePath
+		}
 		if tide.AllowsHTTP(hostOf("http://" + input)) {
-			return "http://" + input, nil
+			return "http://" + input
 		}
 		if strings.Contains(input, ".") &&
 			!strings.HasPrefix(input, ".") &&
 			!strings.HasSuffix(input, ".") {
-			return "https://" + input, nil
+			return "https://" + input
 		}
 	}
 
 	if tide.DefaultSearch == "" {
-		return "", ErrNoSearchEngine
+		return ownPrefix + noSearchPath
 	}
-	return tide.DefaultSearch + url.QueryEscape(input), nil
+	return tide.DefaultSearch + url.QueryEscape(input)
 }
 
 func isLocalhost(s string) bool {

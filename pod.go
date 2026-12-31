@@ -40,6 +40,10 @@ type PodOptions struct {
 	Page					func(url string) string
 }
 
+func (o PodOptions) isBlank(url string) bool {
+	return isBlank(url) || url == o.Pages+blankPath
+}
+
 type Whistles struct {
 	OnReady					func()
 	OnSubmitURL			func(input string)

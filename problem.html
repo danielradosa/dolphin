@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+{{template "look"}}
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>{{.Title}}</title>
+<main>
+<h1>{{.Title}}</h1>
+<p>{{.Text}}</p>
+{{with .Detail}}<p>{{.}}</p>{{end}}
+{{with .Fix}}<p>{{.}}</p>{{end}}
+{{if .InSettings}}<p><a href="settings">Open the settings</a></p>{{end}}
+{{if .CanRetry}}<p><a href="">Try again</a></p>{{end}}
+</main>

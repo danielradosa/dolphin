@@ -155,21 +155,11 @@ func (d *Dolphin) handleSubmitURL(input string) {
 		return
 	}
 
-	target, err := Locate(trimmed, d.tide, d.buoys)
-	if err != nil {
-		fmt.Println("dolphin:", err)
-		d.showURL()
-		d.pod.ShowMessage(err.Error(), true)
-		return
-	}
-	d.load(target)
+	d.load(Locate(trimmed, d.tide, d.buoys))
 }
 
-func (d *Dolphin) load(url string) {
-	if url == settingsName {
-		url = d.pages + "settings"
-	}
-	d.pod.LoadURL(url)
+func (d *Dolphin) load(name string) {
+	d.pod.LoadURL(d.addressOf(name))
 }
 
 func (d *Dolphin) updateFilters() {
@@ -182,7 +172,6 @@ func (d *Dolphin) updateFilters() {
 		return
 	}
 	d.updating = true
-	d.showTitle()
 	d.pod.ShowMessage("Downloading the block list", false)
 
 	tide := d.tide
@@ -204,7 +193,6 @@ func (d *Dolphin) useFilters(skimmer *Skimmer, domains []string, problem error) 
 		if ok {
 			d.blocked = len(domains)
 		}
-		d.showTitle()
 		switch {
 		case problem != nil:
 			d.pod.ShowMessage(problem.Error(), true)
@@ -251,10 +239,7 @@ func (d *Dolphin) handleURLChange(id int, u string) {
 	if i < 0 {
 		return
 	}
-	if u == d.pages+"settings" {
-		u = settingsName
-	}
-	d.tabs[i].url = u
+	d.tabs[i].url = d.nameOf(u)
 	if i == d.activeTab {
 		d.showURL()
 	}
@@ -299,7 +284,7 @@ func (d *Dolphin) handleAction(name string) {
 	switch name {
 	case "new_tab":
 		d.newTab()
-		d.pod.LoadURL(blankPage)
+		d.load(blankName)
 	case "close_tab":
 		d.closeTab(d.tabs[d.activeTab].id)
 	case "reopen_tab":
@@ -406,10 +391,6 @@ func (d *Dolphin) showURL() {
 
 func (d *Dolphin) showTitle() {
 	title := d.tabs[d.activeTab].title
-	if title == "" && d.tide.Adblock && d.blocked == 0 && !d.updating {
-		d.pod.SetTitle("Dolphin — not blocking ads yet, type :filters to download the block list")
-		return
-	}
 	if title == "" {
 		d.pod.SetTitle("Dolphin")
 		return
@@ -446,5 +427,5 @@ func (d *Dolphin) showStatus() {
 }
 
 func isBlank(url string) bool {
-	return url == "" || url == blankPage
+	return url == "" || url == blankPage || url == blankName
 }

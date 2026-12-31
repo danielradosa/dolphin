@@ -86,7 +86,7 @@ These work everywhere:
 | `name` | Opens that bookmark |
 | `:filters` | Downloads the block lists now |
 | `dolphin:settings` | Opens the settings |
-| `dolphin:blank` | Opens an empty page |
+| `dolphin:blank` | Opens the start page with your bookmarks |
 
 ## Settings
 
@@ -116,7 +116,7 @@ This has every setting. Copy it and change what you like. An empty value keeps t
 
 ```ini
 # Page to open at start.
-# Default: dolphin:blank, an empty page
+# Default: dolphin:blank, the start page with your bookmarks
 homepage =
 
 # Where to search. Your words are added at the end.

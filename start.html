@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+{{template "look"}}
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>New tab</title>
+<main>
+{{range .Bookmarks}}
+<a class="row head"{{if .Link}} href="{{.Link}}"{{end}}><span class="name">{{.Name}}<small>{{.Address}}</small></span></a>
+{{end}}
+{{if .Bookmarks}}
+<p>Type a name in the address bar to open it. To add a bookmark, open its page and type :b and a short name.</p>
+{{else}}
+<p>No bookmarks yet. Open a page, then type :b and a short name in the address bar to keep it here.</p>
+{{end}}
+{{if .NoSearch}}<p>To search from the address bar, first pick a search engine in the <a href="settings">settings</a>.</p>{{end}}
+{{if .NoFilters}}<p>Ads are not blocked yet. Type :filters in the address bar to download the block list.</p>{{end}}
+<p><a href="settings">Settings</a></p>
+</main>

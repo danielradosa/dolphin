@@ -19,12 +19,16 @@ enum {
 	webKitPolicyCancelled = 102,
 	webKitContentBlocked = 104,
 	webKitMediaTookOver = 204,
+	webKitRedirectsToHTTP = 304,
+	webKitOnlyHTTP = 305,
+	firstErrorStatus = 400,
 };
 
 @interface TabView : WKWebView
 @property int tab;
 @property(strong) NSURL *pageURL;
 @property BOOL showingError;
+@property int status;
 @end
 
 @implementation TabView
@@ -202,6 +206,45 @@ static int tabNumberOf(NSEvent *event) {
 			return 9;
 		default:
 			return 0;
+	}
+}
+
+static char *problemKind(NSError *error) {
+	if ([error.domain isEqualToString:NSURLErrorDomain]) {
+		switch (error.code) {
+			case NSURLErrorNotConnectedToInternet:
+				return "offline";
+			case NSURLErrorCannotFindHost:
+			case NSURLErrorDNSLookupFailed:
+				return "no_site";
+			case NSURLErrorCannotConnectToHost:
+				return "no_answer";
+			case NSURLErrorTimedOut:
+				return "timeout";
+			case NSURLErrorNetworkConnectionLost:
+				return "lost";
+			case NSURLErrorHTTPTooManyRedirects:
+				return "redirects";
+			case NSURLErrorFileDoesNotExist:
+				return "no_file";
+			case NSURLErrorSecureConnectionFailed:
+			case NSURLErrorServerCertificateHasBadDate:
+			case NSURLErrorServerCertificateUntrusted:
+			case NSURLErrorServerCertificateHasUnknownRoot:
+			case NSURLErrorServerCertificateNotYetValid:
+				return "unsafe";
+			default:
+				return "other";
+		}
+	}
+	switch (error.code) {
+		case webKitContentBlocked:
+			return "blocked";
+		case webKitRedirectsToHTTP:
+		case webKitOnlyHTTP:
+			return "http_only";
+		default:
+			return "other";
 	}
 }
 
@@ -542,7 +585,7 @@ static void wipeSavedCookies(void) {
 	[self clearMessage];
 	self.web = next;
 	next.hidden = NO;
-	BOOL blank = !next.pageURL || [next.pageURL.absoluteString isEqualToString:@"about:blank"];
+	BOOL blank = podIsBlank(chars(next.pageURL.absoluteString));
 	[self.window makeFirstResponder:blank ? self.urlBar : next];
 	previous.hidden = YES;
 }
@@ -775,7 +818,7 @@ static void wipeSavedCookies(void) {
 	} else {
 		[self.web loadRequest:[NSURLRequest requestWithURL:url]];
 	}
-	if (![address isEqualToString:@"about:blank"]) {
+	if (!podIsBlank(chars(address))) {
 		[self focusPage];
 	}
 	return YES;
@@ -892,7 +935,7 @@ static void wipeSavedCookies(void) {
 			preferences.preferredHTTPSNavigationPolicy = WKWebpagePreferencesUpgradeToHTTPSPolicyErrorOnFailure;
 		} else if (action.targetFrame.mainFrame && [url.scheme isEqualToString:@"http"]) {
 			decide(WKNavigationActionPolicyCancel, preferences);
-			[self showError:@"This address uses http. Reload to try it over https." at:url in:web suggestHTTP:YES];
+			[self showProblem:"http_only" detail:nil at:url in:web needsHTTP:YES];
 			return;
 		}
 	}
@@ -918,10 +961,23 @@ static void wipeSavedCookies(void) {
 	NSURL *url = response.response.URL;
 	if (response.forMainFrame && [url.scheme isEqualToString:@"http"] && podRequiresHTTPS(chars(url.absoluteString))) {
 		decide(WKNavigationResponsePolicyCancel);
-		[self showError:@"This page only came over http, so Dolphin did not open it." at:url in:web suggestHTTP:YES];
+		[self showProblem:"http_only" detail:nil at:url in:web needsHTTP:YES];
 		return;
 	}
+	if (response.forMainFrame) {
+		BOOL http = [response.response isKindOfClass:NSHTTPURLResponse.class];
+		web.status = http ? (int)((NSHTTPURLResponse *)response.response).statusCode : 0;
+		if (web.status >= firstErrorStatus && !response.canShowMIMEType) {
+			decide(WKNavigationResponsePolicyCancel);
+			[self showProblem:"status" detail:nil at:url in:web needsHTTP:NO];
+			return;
+		}
+	}
 	decide(response.canShowMIMEType ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+}
+
+- (void)webView:(TabView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
+	web.status = 0;
 }
 
 - (void)webView:(TabView *)web didCommitNavigation:(WKNavigation *)navigation {
@@ -943,25 +999,47 @@ static void wipeSavedCookies(void) {
 	}
 	BOOL noHTTPS = network
 		? error.code == NSURLErrorSecureConnectionFailed || error.code == NSURLErrorCannotConnectToHost
-		: error.code != webKitContentBlocked;
-	[self showError:error.localizedDescription at:url in:web suggestHTTP:noHTTPS];
+		: error.code == webKitRedirectsToHTTP || error.code == webKitOnlyHTTP;
+	[self showProblem:problemKind(error) detail:error.localizedDescription at:url in:web needsHTTP:noHTTPS];
 }
 
-- (void)showError:(NSString *)reason at:(NSURL *)url in:(TabView *)web suggestHTTP:(BOOL)suggestHTTP {
-	if (podRequiresHTTPS(chars(url.absoluteString))) {
-		if (suggestHTTP) {
-			reason = [reason stringByAppendingFormat:
-				@"\n\nIf this site has no https, add this line to your config and restart Dolphin:\nallow_http %@", url.host];
-		}
+- (void)webView:(TabView *)web didFinishNavigation:(WKNavigation *)navigation {
+	if (web.status < firstErrorStatus) {
+		return;
+	}
+	NSURL *url = web.URL;
+	[web evaluateJavaScript:
+			@"!document.scripts.length && !document.body?.textContent.trim() && "
+			 "[...document.body?.children ?? []].every(el => el.localName === 'pre')"
+	                inFrame:nil
+	         inContentWorld:WKContentWorld.defaultClientWorld
+	      completionHandler:^(id isEmpty, NSError *error) {
+		      if ([isEmpty isEqual:@YES] && !web.loading && [web.URL isEqual:url]) {
+			      [self showProblem:"status" detail:nil at:url in:web needsHTTP:NO];
+		      }
+	      }];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(TabView *)web {
+	if (web.pageURL) {
+		[self showProblem:"crashed" detail:nil at:web.pageURL in:web needsHTTP:NO];
+	}
+}
+
+- (void)showProblem:(char *)kind
+             detail:(NSString *)detail
+                 at:(NSURL *)url
+                 in:(TabView *)web
+          needsHTTP:(BOOL)needsHTTP {
+	BOOL requiresHTTPS = podRequiresHTTPS(chars(url.absoluteString));
+	if (requiresHTTPS) {
 		NSURLComponents *secure = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
 		secure.scheme = @"https";
 		url = secure.URL ?: url;
 	}
-	NSString *body = CFBridgingRelease(CFXMLCreateStringByEscapingEntities(NULL, (__bridge CFStringRef)reason, NULL));
-	NSString *page = [NSString stringWithFormat:
-		@"<meta name=color-scheme content='light dark'><title>Can't open page</title>"
-		@"<body style='font:13px/1.5 system-ui;margin:16px 14px;max-width:640px;white-space:pre-line;"
-		@"color:light-dark(#1f1f1f,#ebebeb);background:light-dark(#ffffff,#1c1c1c)'>%@", body];
+	char *html = podProblemPage(kind, chars(url.absoluteString), chars(detail), web.status, needsHTTP && requiresHTTPS);
+	NSString *page = text(html);
+	free(html);
 	web.showingError = YES;
 	[web loadSimulatedRequest:[NSURLRequest requestWithURL:url] responseHTMLString:page];
 }

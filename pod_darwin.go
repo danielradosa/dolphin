@@ -124,11 +124,11 @@ func (p *macPod) UpdateTabs(labels []TabLabel, active int) {
 }
 
 func (p *macPod) LoadURL(url string) {
-	withCString(url, func(c *C.char) {
-		if !C.podLoadURL(c) {
-			p.ShowMessage("Not a valid address: "+url, true)
-		}
-	})
+	loaded := false
+	withCString(url, func(c *C.char) { loaded = bool(C.podLoadURL(c)) })
+	if !loaded {
+		withCString(p.opts.Pages+badPath, func(c *C.char) { C.podLoadURL(c) })
+	}
 }
 
 func (p *macPod) Back()    { C.podBack() }
@@ -182,6 +182,22 @@ func podRequiresHTTPS(url *C.char) C.bool {
 //export podPage
 func podPage(url *C.char) *C.char {
 	return C.CString(activePod.opts.Page(C.GoString(url)))
+}
+
+//export podIsBlank
+func podIsBlank(url *C.char) C.bool {
+	return C.bool(activePod.opts.isBlank(C.GoString(url)))
+}
+
+//export podProblemPage
+func podProblemPage(kind, url, detail *C.char, status C.int, needsHTTP C.bool) *C.char {
+	return C.CString(problemPage(trouble{
+		kind:      C.GoString(kind),
+		address:   C.GoString(url),
+		detail:    C.GoString(detail),
+		status:    int(status),
+		needsHTTP: bool(needsHTTP),
+	}))
 }
 
 //export podTakeSetting

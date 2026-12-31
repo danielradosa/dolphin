@@ -1,22 +1,13 @@
 package main
 
 import (
-	_ "embed"
 	"fmt"
-	"html/template"
 	"maps"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
 )
-
-const settingsName = "dolphin:settings"
-
-//go:embed settings.html
-var settingsHTML string
-
-var settingsPage = template.Must(template.New("settings").Parse(settingsHTML))
 
 var (
 	valueSettings = []string{"homepage", "default_search", "save_history", "https_only", "adblock", "cookies"}
@@ -76,20 +67,12 @@ func (t Tide) settings() []setting {
 	}
 }
 
-func (d *Dolphin) page(address string) string {
-	if address != d.pages+"settings" {
-		return ""
-	}
+func (d *Dolphin) settingsPage() map[string]any {
 	tide, err := LoadTide(d.cove.ConfigFile())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dolphin: config error:", err)
 	}
-	var page strings.Builder
-	err = settingsPage.Execute(&page, map[string]any{"Settings": tide.settings(), "File": d.cove.ConfigFile()})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "dolphin: settings error:", err)
-	}
-	return page.String()
+	return map[string]any{"Settings": tide.settings(), "File": d.cove.ConfigFile()}
 }
 
 func (d *Dolphin) handleSetting(query string) {

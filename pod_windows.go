@@ -767,7 +767,7 @@ func (p *winPod) show(t *winTab) {
 	if p.editing {
 		return
 	}
-	if isBlank(t.url) && isBlank(t.waiting) && t.popup == nil {
+	if p.opts.isBlank(t.url) && p.opts.isBlank(t.waiting) && t.popup == nil {
 		p.edit("", true)
 		return
 	}
@@ -894,7 +894,7 @@ func (p *winPod) LoadURL(url string) {
 	if p.needsUpgrade(url) {
 		url = toHTTPS(url)
 	}
-	if !isBlank(url) {
+	if !p.opts.isBlank(url) {
 		p.stopEditing()
 		p.focusPage()
 	}
@@ -906,8 +906,8 @@ func (p *winPod) LoadURL(url string) {
 }
 
 func (p *winPod) navigate(t *winTab, url string) {
-	if err := t.view.Navigate(url); err != nil {
-		p.ShowMessage("Not a valid address: "+url, true)
+	if t.view.Navigate(url) != nil {
+		_ = t.view.Navigate(p.opts.Pages + badPath)
 	}
 }
 
