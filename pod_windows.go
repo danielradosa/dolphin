@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -74,6 +75,7 @@ const (
 	wmCommand 					= 0x0111
 	wmRunQueue					= 0x8000
 	emSetSel  					= 0x00B1
+	allText   					= ^uintptr(0)
 	emGetModify 				= 0x00B8
 	emSetModify 				= 0x00B9
 
@@ -87,6 +89,8 @@ const (
 	tcmSetItemW    				= 0x133D
 	tcmInsertItemW 				= 0x133E
 
+	vkEscape  					= 0x1B
+	vkF5      					= 0x74
 	vkTab     					= 0x09
 	vkShift   					= 0x10
 	vkMenu    					= 0x12
@@ -185,6 +189,7 @@ type winPod struct {
 	picked      int
 	stripShown  bool
 	queue       []func()
+	keyPrefix   string
 	ready       bool
 	closed      bool
 }
@@ -237,6 +242,8 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		opts:     opts,
 		whistles: w,
 		tabs:     make(map[int]*winTab),
+
+		keyPrefix: "https://dolphin.invalid/" + strings.ToLower(rand.Text()) + "/",
 	}
 	p.createToolbar(hInstance)
 	p.createTabStrip(hInstance)
@@ -462,7 +469,7 @@ func (p *winPod) addTab() *winTab {
 	t := &winTab{id: p.lastTab, browser: edge.NewChromium()}
 	t.browser.DataPath = p.opts.DataDir
 	t.browser.AdditionalBrowserArgs = browserArgs
-	t.browser.AcceleratorKeyCallback = func(key uint) bool { return p.shortcut(uintptr(key)) }
+	t.browser.AcceleratorKeyCallback = func(key uint) bool { return p.shortcut(uintptr(key), true) }
 	t.browser.NavigationCompletedCallback = func(*edge.ICoreWebView2, *edge.ICoreWebView2NavigationCompletedEventArgs) {
 		if p.opts.Cookies == "none" {
 			t.clearCookies()
@@ -525,7 +532,7 @@ func (p *winPod) setUp(t *winTab) {
 		}
 	})
 	t.on(viewAddSourceChanged, func(*comObject) { p.reportURL(t) })
-	t.on(viewAddNewWindowRequested, func(args *comObject) { p.openPopup(args) })
+	t.on(viewAddNewWindowRequested, func(args *comObject) { p.openPopup(t, args) })
 	t.on(viewAddDocumentTitleChanged, func(*comObject) {
 		if p.whistles.OnTitleChange != nil {
 			p.whistles.OnTitleChange(t.id, t.title())
@@ -534,6 +541,22 @@ func (p *winPod) setUp(t *winTab) {
 	t.on(viewAddWindowCloseRequested, func(*comObject) {
 		p.later(func() { p.whistles.OnTabClosed(t.id) })
 	})
+
+	if p.opts.KeyScript == nil {
+		p.finishSetUp(t)
+		return
+	}
+	send := fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window))", p.keyPrefix)
+	t.addScript(p.opts.KeyScript(send), func() { p.finishSetUp(t) })
+}
+
+func (p *winPod) finishSetUp(t *winTab) {
+	if p.closed || p.tabs[t.id] != t {
+		if t.popup != nil {
+			t.popup.finish()
+		}
+		return
+	}
 	t.ready = true
 
 	if t.popup != nil {
@@ -555,9 +578,16 @@ func (p *winPod) setUp(t *winTab) {
 	}
 }
 
-func (p *winPod) openPopup(args *comObject) {
+func (p *winPod) openPopup(from *winTab, args *comObject) {
 	self := uintptr(unsafe.Pointer(args))
 	args.vtbl[newWindowPutHandled].Call(self, 1)
+
+	if action, ok := strings.CutPrefix(args.text(newWindowGetURL), p.keyPrefix); ok {
+		if from == p.active {
+			p.later(func() { p.whistles.OnAction(action) })
+		}
+		return
+	}
 
 	var clicked int32
 	args.vtbl[newWindowIsUserInitiated].Call(self, uintptr(unsafe.Pointer(&clicked)))
@@ -630,13 +660,22 @@ func (p *winPod) reportURL(t *winTab) {
 	}
 }
 
-func (p *winPod) shortcut(key uintptr) bool {
-	if !p.ready || !keyDown(vkControl) || keyDown(vkMenu) {
+func (p *winPod) shortcut(key uintptr, inPage bool) bool {
+	if !p.ready || keyDown(vkMenu) {
 		return false
 	}
+	control := keyDown(vkControl)
 	shift := keyDown(vkShift)
 	name := ""
 	switch {
+	case !inPage && (key == vkF5 || control && key == 'R'):
+		name = "reload"
+	case !control:
+		return false
+	case !inPage && key == 'F':
+		name = "find"
+	case key == 'L':
+		name = "focus_url"
 	case key == 'T' && shift:
 		name = "reopen_tab"
 	case key == 'T':
@@ -791,6 +830,33 @@ func (p *winPod) Reload() {
 	p.eval("location.reload()")
 }
 
+func (p *winPod) Find(text string) {
+	if words, err := json.Marshal(text); err == nil {
+		p.eval("window.find(" + string(words) + ", false, false, true)")
+	}
+}
+
+func (p *winPod) FocusURLBar(start string) {
+	setFocus.Call(p.urlEdit)
+	if start == "" {
+		sendMessageW.Call(p.urlEdit, emSetSel, 0, allText)
+		return
+	}
+	p.stopTyping()
+	p.SetURLBar(start)
+	end := uintptr(len(start))
+	sendMessageW.Call(p.urlEdit, emSetSel, end, end)
+	sendMessageW.Call(p.urlEdit, emSetModify, 1, 0)
+}
+
+func (p *winPod) leaveURLBar() {
+	p.stopTyping()
+	if p.active != nil && p.whistles.OnURLChange != nil {
+		p.whistles.OnURLChange(p.active.id, p.active.url)
+	}
+	p.focusPage()
+}
+
 func (p *winPod) eval(script string) {
 	if p.active != nil && p.active.ready {
 		p.active.browser.Eval(script)
@@ -856,7 +922,7 @@ func (p *winPod) Run() {
 			break
 		}
 
-		if msg.message == wmKeyDown && msg.lParam&keyRepeat == 0 && p.shortcut(msg.wParam) {
+		if msg.message == wmKeyDown && msg.lParam&keyRepeat == 0 && p.shortcut(msg.wParam, false) {
 			continue
 		}
 		if msg.hwnd == p.urlEdit && msg.message == wmKeyDown {
@@ -868,10 +934,14 @@ func (p *winPod) Run() {
 				p.focusPage()
 				continue
 			}
+			if msg.wParam == vkEscape {
+				p.leaveURLBar()
+				continue
+			}
 			if msg.wParam == 'A' {
 				ctrl, _, _ := getKeyState.Call(vkControl)
 				if int16(ctrl) < 0 {
-					sendMessageW.Call(p.urlEdit, emSetSel, 0, ^uintptr(0))
+					sendMessageW.Call(p.urlEdit, emSetSel, 0, allText)
 					continue
 				}
 			}

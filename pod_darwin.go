@@ -7,6 +7,7 @@ package main
 #include <stdlib.h>
 
 void podCreate(const char *cookies, bool saveHistory);
+void podSetKeys(const char *script);
 void podSetFilters(const char *dir, const char *id, const char *domains);
 void podRun(void);
 int podNewTab(void);
@@ -17,6 +18,8 @@ bool podLoadURL(const char *url);
 void podBack(void);
 void podForward(void);
 void podReload(void);
+void podFind(const char *text);
+void podFocusURLBar(const char *start);
 void podSetURLBar(const char *text);
 void podSetTitle(const char *title);
 */
@@ -28,6 +31,8 @@ import (
 	"strings"
 	"unsafe"
 )
+
+const sendToMac = "action => webkit.messageHandlers.dolphin.postMessage(action)"
 
 type macPod struct {
 	opts     PodOptions
@@ -42,6 +47,9 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		C.podCreate(cookies, C.bool(opts.SaveHistory))
 	})
 	activePod.setFilters()
+	if opts.KeyScript != nil {
+		withCString(opts.KeyScript(sendToMac), func(script *C.char) { C.podSetKeys(script) })
+	}
 	return activePod, nil
 }
 
@@ -87,6 +95,14 @@ func (p *macPod) LoadURL(url string) {
 func (p *macPod) Back()    { C.podBack() }
 func (p *macPod) Forward() { C.podForward() }
 func (p *macPod) Reload()  { C.podReload() }
+
+func (p *macPod) Find(text string) {
+	withCString(text, func(c *C.char) { C.podFind(c) })
+}
+
+func (p *macPod) FocusURLBar(start string) {
+	withCString(start, func(c *C.char) { C.podFocusURLBar(c) })
+}
 
 func (p *macPod) SetURLBar(text string) {
 	withCString(text, func(c *C.char) { C.podSetURLBar(c) })

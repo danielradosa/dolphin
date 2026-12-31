@@ -20,6 +20,7 @@ const (
 	viewAddContentLoading          = 9
 	viewAddSourceChanged           = 11
 	viewAddFrameNavigationStarting = 17
+	viewAddScript                  = 27
 	viewAddNewWindowRequested      = 44
 	viewAddDocumentTitleChanged    = 46
 	viewGetDocumentTitle           = 48
@@ -30,6 +31,7 @@ const (
 	navigationGetURL    = 3
 	navigationPutCancel = 8
 
+	newWindowGetURL          = 3
 	newWindowPutNewWindow    = 4
 	newWindowPutHandled      = 6
 	newWindowIsUserInitiated = 8
@@ -126,6 +128,24 @@ func (t *winTab) on(event int, handle func(args *comObject)) {
 	)
 }
 
+func (t *winTab) addScript(script string, done func()) {
+	source, err := windows.UTF16PtrFromString(script)
+	if err != nil {
+		done()
+		return
+	}
+	added := t.newHandler(func(uintptr, *comObject) { done() })
+	view := (*comObject)(unsafe.Pointer(t.view))
+	result, _, _ := view.vtbl[viewAddScript].Call(
+		uintptr(unsafe.Pointer(view)),
+		uintptr(unsafe.Pointer(source)),
+		uintptr(unsafe.Pointer(added)),
+	)
+	if int32(result) < 0 {
+		done()
+	}
+}
+
 func (t *winTab) title() string {
 	title := (*comObject)(unsafe.Pointer(t.view)).text(viewGetDocumentTitle)
 	if isBlank(title) {
@@ -181,7 +201,7 @@ func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shoul
 }
 
 func (t *winTab) clearCookies() {
-	if !t.ready {
+	if t.view == nil {
 		return
 	}
 	view, err := t.view.QueryInterface2()
@@ -199,8 +219,8 @@ func (t *winTab) clearCookies() {
 
 func (t *winTab) close() {
 	t.browser.ShuttingDown()
-	if t.ready {
-		t.ready = false
+	t.ready = false
+	if t.view != nil {
 		closeController((*comObject)(unsafe.Pointer(t.browser.GetController())))
 	}
 }

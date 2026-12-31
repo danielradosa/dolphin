@@ -16,6 +16,7 @@ type Tide struct {
 	Adblock				bool
 	AllowHTTP			map[string]bool
 	Blocklists		[]string
+	Binds					map[string]string
 	Searches			map[string]string // prefix -> search URL
 }
 
@@ -28,6 +29,7 @@ func DefaultTide() Tide {
 		HTTPSOnly:			true,
 		Adblock:				true,
 		AllowHTTP:			make(map[string]bool),
+		Binds:					DefaultBinds(),
 		Searches:				make(map[string]string),
 	}
 }
@@ -59,6 +61,13 @@ func LoadTide(path string) (Tide, error) {
 				t.Searches[strings.ToLower(fields[1])] = fields[2]
 			} else {
 				fmt.Fprintf(os.Stderr, "dolphin: config line %d: expected 'search <prefix> <url>'\n", lineNum)
+			}
+			continue
+		}
+
+		if fields := strings.Fields(line); len(fields) == 3 && fields[0] == "bind" {
+			if err := t.bind(fields[1], fields[2]); err != nil {
+				fmt.Fprintf(os.Stderr, "dolphin: config line %d: %v\n", lineNum, err)
 			}
 			continue
 		}

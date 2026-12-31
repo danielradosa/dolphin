@@ -22,6 +22,7 @@ type Dolphin struct {
 	tabs       []*Tab
 	activeTab  int
 	closedURLs []string
+	lastFind   string
 }
 
 func openConfig() (Cove, Tide, error) {
@@ -68,6 +69,7 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		BlockedDomains: skimmer.BlockedDomains(),
 		RequiresHTTPS:  skimmer.RequiresHTTPS,
 		ShouldBlock:    skimmer.ShouldBlock,
+		KeyScript:      tide.KeyScript,
 	}
 
 	whistles := Whistles{
@@ -114,6 +116,11 @@ func (d *Dolphin) handleSubmitURL(input string) {
 		return
 	}
 
+	if text, ok := strings.CutPrefix(trimmed, "/"); ok {
+		d.find(text)
+		return
+	}
+
 	target, err := Locate(trimmed, d.tide, d.buoys)
 	if err != nil {
 		fmt.Println("dolphin:", err)
@@ -121,6 +128,16 @@ func (d *Dolphin) handleSubmitURL(input string) {
 		return
 	}
 	d.pod.LoadURL(target)
+}
+
+func (d *Dolphin) find(text string) {
+	if text != "" {
+		d.lastFind = text
+	}
+	d.showURL()
+	if d.lastFind != "" {
+		d.pod.Find(d.lastFind)
+	}
 }
 
 func (d *Dolphin) saveBookmark(name string) {
@@ -184,6 +201,18 @@ func (d *Dolphin) handleAction(name string) {
 		d.switchTo((d.activeTab + 1) % len(d.tabs))
 	case "previous_tab":
 		d.switchTo((d.activeTab + len(d.tabs) - 1) % len(d.tabs))
+	case "focus_url":
+		d.pod.FocusURLBar("")
+	case "find":
+		d.pod.FocusURLBar("/")
+	case "find_next":
+		d.find("")
+	case "back":
+		d.pod.Back()
+	case "forward":
+		d.pod.Forward()
+	case "reload":
+		d.pod.Reload()
 	}
 }
 

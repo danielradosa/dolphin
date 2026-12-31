@@ -26,7 +26,8 @@ enum {
 @implementation TabView
 @end
 
-@interface MacPod : NSObject <NSApplicationDelegate, NSTextFieldDelegate, WKNavigationDelegate, WKUIDelegate>
+@interface MacPod : NSObject <NSApplicationDelegate, NSTextFieldDelegate, WKNavigationDelegate,
+                             WKUIDelegate, WKScriptMessageHandler>
 @property(strong) NSWindow *window;
 @property(strong) NSTextField *urlBar;
 @property(strong) NSSegmentedControl *tabStrip;
@@ -102,8 +103,14 @@ static void wipeSavedCookies(void) {
 	[self add:@"Next Tab" action:@"next_tab" key:@"\t" with:control to:tabs];
 	[self add:@"Previous Tab" action:@"previous_tab" key:@"\t" with:control | shift to:tabs];
 
+	NSMenu *page = [[NSMenu alloc] initWithTitle:@"Page"];
+	[self add:@"Address Bar" action:@"focus_url" key:@"l" with:command to:page];
+	[self add:@"Reload" action:@"reload" key:@"r" with:command to:page];
+	[self add:@"Find" action:@"find" key:@"f" with:command to:page];
+	[self add:@"Find Next" action:@"find_next" key:@"g" with:command to:page];
+
 	NSMenu *bar = [NSMenu new];
-	for (NSMenu *menu in @[ app, edit, tabs ]) {
+	for (NSMenu *menu in @[ app, edit, page, tabs ]) {
 		[bar addItemWithTitle:menu.title action:nil keyEquivalent:@""].submenu = menu;
 	}
 	NSApp.mainMenu = bar;
@@ -121,8 +128,19 @@ static void wipeSavedCookies(void) {
 }
 
 - (void)runAction:(NSMenuItem *)item {
+	[self runActionNamed:item.representedObject];
+}
+
+- (void)runActionNamed:(NSString *)name {
 	if (self.ready && !self.window.attachedSheet) {
-		podTabEvent(chars(item.representedObject), 0);
+		podTabEvent(chars(name), 0);
+	}
+}
+
+- (void)userContentController:(WKUserContentController *)content
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+	if (message.webView == self.web && [message.body isKindOfClass:NSString.class]) {
+		[self runActionNamed:message.body];
 	}
 }
 
@@ -434,6 +452,37 @@ static void wipeSavedCookies(void) {
 	[self focusPage];
 }
 
+- (void)find:(NSString *)words {
+	[self focusPage];
+	TabView *web = self.web;
+	[web findString:words
+		withConfiguration:[WKFindConfiguration new]
+		completionHandler:^(WKFindResult *result) {
+			if (result.matchFound) {
+				podTitleChange(web.tab, chars(web.title));
+			} else if (web == self.web) {
+				self.window.title = [NSString stringWithFormat:@"Dolphin — not found: %@", words];
+			}
+		}];
+}
+
+- (void)focusURLBar:(NSString *)start {
+	[self.window makeFirstResponder:self.urlBar];
+	if (start.length > 0) {
+		self.urlBar.currentEditor.string = start;
+		self.urlBar.currentEditor.selectedRange = NSMakeRange(start.length, 0);
+		self.typing = YES;
+	}
+}
+
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)editor doCommandBySelector:(SEL)command {
+	if (command != @selector(cancelOperation:)) {
+		return NO;
+	}
+	[self focusPage];
+	return YES;
+}
+
 - (void)controlTextDidChange:(NSNotification *)note {
 	self.typing = YES;
 }
@@ -661,6 +710,16 @@ void podCreate(const char *cookies, bool saveHistory) {
 	[pod watchNewTabClicks];
 }
 
+void podSetKeys(const char *script) {
+	WKUserContentController *content = pod.config.userContentController;
+	WKContentWorld *world = WKContentWorld.defaultClientWorld;
+	[content addUserScript:[[WKUserScript alloc] initWithSource:text(script)
+	                                              injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+	                                           forMainFrameOnly:NO
+	                                             inContentWorld:world]];
+	[content addScriptMessageHandler:pod contentWorld:world name:@"dolphin"];
+}
+
 void podSetFilters(const char *dir, const char *filterID, const char *domains) {
 	pod.filterStore = [WKContentRuleListStore storeWithURL:[NSURL fileURLWithPath:text(dir) isDirectory:YES]];
 	pod.filterID = text(filterID);
@@ -701,6 +760,14 @@ void podForward(void) {
 
 void podReload(void) {
 	[pod reload];
+}
+
+void podFind(const char *words) {
+	[pod find:text(words)];
+}
+
+void podFocusURLBar(const char *start) {
+	[pod focusURLBar:text(start)];
 }
 
 void podSetURLBar(const char *s) {

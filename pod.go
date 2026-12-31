@@ -9,6 +9,8 @@ type Pod interface {
 	Back()
 	Forward()
 	Reload()
+	Find(text string)
+	FocusURLBar(start string)
 	SetURLBar(text string)
 	SetTitle(title string)
 	Run()
@@ -22,6 +24,7 @@ type PodOptions struct {
 	BlockedDomains	[]string
 	RequiresHTTPS	func(url string) bool
 	ShouldBlock		func(url string) bool
+	KeyScript			func(send string) string
 }
 
 type Whistles struct {
