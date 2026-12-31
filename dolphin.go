@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -16,6 +17,8 @@ type Tab struct {
 	mode     string
 	loading  bool
 }
+
+const lastTabNumber = 9
 
 var modeNames = map[string]string{
 	"":       "Keys",
@@ -298,6 +301,23 @@ func (d *Dolphin) handleAction(name string) {
 		d.pod.Forward()
 	case "reload":
 		d.pod.Reload()
+	default:
+		if number, ok := strings.CutPrefix(name, "tab_"); ok {
+			d.switchToNumber(number)
+		}
+	}
+}
+
+func (d *Dolphin) switchToNumber(digit string) {
+	number, err := strconv.Atoi(digit)
+	if err != nil || number < 1 {
+		return
+	}
+	if number == lastTabNumber {
+		number = len(d.tabs)
+	}
+	if number <= len(d.tabs) {
+		d.switchTo(number - 1)
 	}
 }
 

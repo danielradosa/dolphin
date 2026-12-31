@@ -84,6 +84,8 @@ const (
 
 	vkEscape  					= 0x1B
 	vkF5      					= 0x74
+	vkNumpad1 					= 0x61
+	vkNumpad9 					= 0x69
 	vkTab     					= 0x09
 	vkShift   					= 0x10
 	vkMenu    					= 0x12
@@ -659,6 +661,10 @@ func (p *winPod) shortcut(key uintptr, inPage bool) bool {
 		name = "find"
 	case key == 'L':
 		name = "focus_url"
+	case !shift && key >= '1' && key <= '9':
+		name = fmt.Sprintf("tab_%d", key-'0')
+	case !shift && key >= vkNumpad1 && key <= vkNumpad9:
+		name = fmt.Sprintf("tab_%d", key-vkNumpad1+1)
 	case key == 'T' && shift:
 		name = "reopen_tab"
 	case key == 'T':
