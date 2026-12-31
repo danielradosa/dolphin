@@ -9,31 +9,31 @@ import (
 )
 
 type Tide struct {
-	Homepage			string
-	DefaultSearch	string
-	SaveHistory		bool
-	Cookies				string // "persistent", "session", "none"
-	HTTPSOnly			bool
-	Adblock				bool
-	AllowHTTP			map[string]bool
-	Blocklists		[]string
-	AllowAds			map[string]struct{}
-	Binds					map[string]string
-	Searches			map[string]string // prefix -> search URL
+	Homepage      string
+	DefaultSearch string
+	SaveHistory   bool
+	Cookies       string // "persistent", "session", "none"
+	HTTPSOnly     bool
+	Adblock       bool
+	AllowHTTP     map[string]bool
+	Blocklists    []string
+	AllowAds      map[string]struct{}
+	Binds         map[string]string
+	Searches      map[string]string // prefix -> search URL
 }
 
 func DefaultTide() Tide {
 	return Tide{
-		Homepage: 			blankName,
-		DefaultSearch: 	"",
-		SaveHistory: 		false,
-		Cookies:				"persistent",
-		HTTPSOnly:			true,
-		Adblock:				true,
-		AllowHTTP:			make(map[string]bool),
-		AllowAds:				make(map[string]struct{}),
-		Binds:					DefaultBinds(),
-		Searches:				make(map[string]string),
+		Homepage:      blankName,
+		DefaultSearch: "",
+		SaveHistory:   false,
+		Cookies:       "persistent",
+		HTTPSOnly:     true,
+		Adblock:       true,
+		AllowHTTP:     make(map[string]bool),
+		AllowAds:      make(map[string]struct{}),
+		Binds:         DefaultBinds(),
+		Searches:      make(map[string]string),
 	}
 }
 

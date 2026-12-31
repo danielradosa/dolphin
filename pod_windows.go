@@ -17,12 +17,12 @@ import (
 )
 
 var (
-	kernel32        							= windows.NewLazySystemDLL("kernel32.dll")
-	getModuleHandle 							= kernel32.NewProc("GetModuleHandleW")
+	kernel32        = windows.NewLazySystemDLL("kernel32.dll")
+	getModuleHandle = kernel32.NewProc("GetModuleHandleW")
 
-	gdi32        									= windows.NewLazySystemDLL("gdi32.dll")
-	createFontW  									= gdi32.NewProc("CreateFontW")
-	deleteObject 									= gdi32.NewProc("DeleteObject")
+	gdi32        = windows.NewLazySystemDLL("gdi32.dll")
+	createFontW  = gdi32.NewProc("CreateFontW")
+	deleteObject = gdi32.NewProc("DeleteObject")
 
 	user32                        = windows.NewLazySystemDLL("user32.dll")
 	registerClassExW              = user32.NewProc("RegisterClassExW")
@@ -56,59 +56,59 @@ var (
 )
 
 const (
-	wsOverlappedWindow 	= 0x00CF0000
-	wsClipChildren     	= 0x02000000
-	wsChild            	= 0x40000000
-	esAutoHScroll     	= 0x0080
+	wsOverlappedWindow = 0x00CF0000
+	wsClipChildren     = 0x02000000
+	wsChild            = 0x40000000
+	esAutoHScroll      = 0x0080
 
-	cwUseDefault 				= 0x80000000
-	swHide       				= 0
-	swShow       				= 5
-	idcArrow     				= 32512
-	iconResource 				= 1
-	imageIcon    				= 1
-	sharedImage  				= 0x8000
-	iconWidth    				= 11
-	smallIconWidth				= 49
+	cwUseDefault   = 0x80000000
+	swHide         = 0
+	swShow         = 5
+	idcArrow       = 32512
+	iconResource   = 1
+	imageIcon      = 1
+	sharedImage    = 0x8000
+	iconWidth      = 11
+	smallIconWidth = 49
 
-	wmDestroy 					= 0x0002
-	wmMove    					= 0x0003
-	wmSize    					= 0x0005
-	wmSetFocus					= 0x0007
-	wmPaint   					= 0x000F
-	wmEraseBkgnd				= 0x0014
-	wmSettingChange			= 0x001A
-	wmSetFont 					= 0x0030
-	wmTimer   					= 0x0113
-	wmCtlColorEdit			= 0x0133
-	wmLButtonUp					= 0x0202
-	wmKeyDown 					= 0x0100
-	wmCommand 					= 0x0111
-	wmRunQueue					= 0x8000
-	emSetSel  					= 0x00B1
-	allText   					= ^uintptr(0)
-	enKillFocus 				= 0x0200
+	wmDestroy       = 0x0002
+	wmMove          = 0x0003
+	wmSize          = 0x0005
+	wmSetFocus      = 0x0007
+	wmPaint         = 0x000F
+	wmEraseBkgnd    = 0x0014
+	wmSettingChange = 0x001A
+	wmSetFont       = 0x0030
+	wmTimer         = 0x0113
+	wmCtlColorEdit  = 0x0133
+	wmLButtonUp     = 0x0202
+	wmKeyDown       = 0x0100
+	wmCommand       = 0x0111
+	wmRunQueue      = 0x8000
+	emSetSel        = 0x00B1
+	allText         = ^uintptr(0)
+	enKillFocus     = 0x0200
 
-	vkEscape  					= 0x1B
-	vkF5      					= 0x74
-	vkNumpad1 					= 0x61
-	vkNumpad9 					= 0x69
-	vkTab     					= 0x09
-	vkShift   					= 0x10
-	vkMenu    					= 0x12
-	keyRepeat 					= 1 << 30
+	vkEscape  = 0x1B
+	vkF5      = 0x74
+	vkNumpad1 = 0x61
+	vkNumpad9 = 0x69
+	vkTab     = 0x09
+	vkShift   = 0x10
+	vkMenu    = 0x12
+	keyRepeat = 1 << 30
 
-	vkReturn  					= 0x0D
-	vkControl 					= 0x11
+	vkReturn  = 0x0D
+	vkControl = 0x11
 
-	idURLEdit  					= 104
+	idURLEdit = 104
 
-	statusTimer   			= 1
-	statusInterval			= 200
-	modeChecks    			= 3
-	messageTime   			= 8 * time.Second
-	crashLoopTime 			= 10 * time.Second
-	maxUpgrades    			= 5
+	statusTimer    = 1
+	statusInterval = 200
+	modeChecks     = 3
+	messageTime    = 8 * time.Second
+	crashLoopTime  = 10 * time.Second
+	maxUpgrades    = 5
 )
 
 const pagePrefix = "https://dolphin.invalid/"
@@ -193,10 +193,10 @@ type winPod struct {
 	inputTime  uint32
 	checksLeft int
 
-	queueLock   sync.Mutex
-	queue       []func()
-	ready       bool
-	closed      bool
+	queueLock sync.Mutex
+	queue     []func()
+	ready     bool
+	closed    bool
 }
 
 var activePod *winPod

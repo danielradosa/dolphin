@@ -7,9 +7,9 @@ import (
 )
 
 type Cove struct {
-	Config	string
-	Cache		string
-	Data		string
+	Config string
+	Cache  string
+	Data   string
 }
 
 func OpenCove() (Cove, error) {
@@ -48,8 +48,8 @@ func xdgOr(envKey, fallback string) string {
 	return fallback
 }
 
-func (c Cove) ConfigFile()		string { return filepath.Join(c.Config, "config") }
-func (c Cove) BookmarksFile()	string { return filepath.Join(c.Config, "bookmarks") }
+func (c Cove) ConfigFile() string    { return filepath.Join(c.Config, "config") }
+func (c Cove) BookmarksFile() string { return filepath.Join(c.Config, "bookmarks") }
 func (c Cove) EngineDataDir() string { return filepath.Join(c.Data, "engine") }
 
 func (c Cove) FiltersDir() string { return filepath.Join(c.Cache, "filters") }

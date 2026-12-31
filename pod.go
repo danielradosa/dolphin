@@ -1,8 +1,8 @@
 package main
 
 type TabLabel struct {
-	id		int
-	title	string
+	id    int
+	title string
 }
 
 type Pod interface {
@@ -26,18 +26,18 @@ type Pod interface {
 }
 
 type PodOptions struct {
-	DataDir				string
-	SaveHistory		bool
-	Cookies				string
-	FiltersDir		string
-	BlockedDomains	[]string
-	RequiresHTTPS	func(url string) bool
-	AllowAds			[]string
-	ShouldBlock		func(url, pageURL string) bool
-	KeyScript			func(send string) string
-	PageScript		string
-	Pages					string // secret start of the addresses of dolphin's own pages
-	Page					func(url string) string
+	DataDir        string
+	SaveHistory    bool
+	Cookies        string
+	FiltersDir     string
+	BlockedDomains []string
+	RequiresHTTPS  func(url string) bool
+	AllowAds       []string
+	ShouldBlock    func(url, pageURL string) bool
+	KeyScript      func(send string) string
+	PageScript     string
+	Pages          string // secret start of the addresses of dolphin's own pages
+	Page           func(url string) string
 }
 
 func (o PodOptions) isBlank(url string) bool {
@@ -45,15 +45,15 @@ func (o PodOptions) isBlank(url string) bool {
 }
 
 type Whistles struct {
-	OnReady					func()
-	OnSubmitURL			func(input string)
-	OnURLChange			func(tab int, url string)
-	OnTitleChange		func(tab int, title string)
-	OnTabOpened			func(tab int, inBackground bool)
-	OnTabPicked			func(tab int)
-	OnTabClosed			func(tab int)
-	OnModeChange		func(tab int, mode string)
-	OnLoadingChange	func(tab int, loading bool)
-	OnAction				func(name string)
-	OnSetting				func(query string)
+	OnReady         func()
+	OnSubmitURL     func(input string)
+	OnURLChange     func(tab int, url string)
+	OnTitleChange   func(tab int, title string)
+	OnTabOpened     func(tab int, inBackground bool)
+	OnTabPicked     func(tab int)
+	OnTabClosed     func(tab int)
+	OnModeChange    func(tab int, mode string)
+	OnLoadingChange func(tab int, loading bool)
+	OnAction        func(name string)
+	OnSetting       func(query string)
 }
