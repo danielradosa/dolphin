@@ -58,6 +58,27 @@ func TestOwnPagesKeepTheirAddressSecret(t *testing.T) {
 	}
 }
 
+func TestWebsitesCannotReachOwnPages(t *testing.T) {
+	d := testDolphin()
+	for _, address := range []string{
+		"dolphin:set?name=adblock&value=no", "dolphin:settings", "dolphin:blank", "dolphin://guess/settings", "DOLPHIN:set?name=adblock&value=no",
+	} {
+		name := d.nameOf(address)
+		if name != "dolphin:no-page" || d.addressOf(name) != d.pages+"no-page" {
+			t.Errorf("%s became %s and opens %s", address, name, d.addressOf(name))
+		}
+	}
+	for _, name := range []string{"dolphin:set?name=adblock&value=no", "dolphin:settings?x", "dolphin://settings", "Dolphin:set?name=adblock&value=no"} {
+		if got := d.addressOf(name); got != d.pages+"no-page" {
+			t.Errorf("%s opens %s", name, got)
+		}
+	}
+	d.buoys["trap"] = "dolphin:set?name=adblock&value=no"
+	if strings.Contains(d.page(d.pages+"blank"), `href="set?`) {
+		t.Error("a bookmark on the start page can change a setting")
+	}
+}
+
 func TestStartPageListsBookmarks(t *testing.T) {
 	d := testDolphin()
 	if page := d.page(d.pages + "blank"); !strings.Contains(page, "No bookmarks yet") || !strings.Contains(page, "pick a search engine") {

@@ -25,6 +25,8 @@ const (
 	settingsName = ownPrefix + settingsPath
 )
 
+var ownPaths = []string{blankPath, settingsPath, noSearchPath, noPagePath, badPath}
+
 //go:embed look.html start.html settings.html problem.html
 var pageFiles embed.FS
 
@@ -110,8 +112,8 @@ func (d *Dolphin) startPage() startPage {
 	for _, name := range slices.Sorted(maps.Keys(d.buoys)) {
 		address := d.buoys[name]
 		link := ""
-		if path, ok := strings.CutPrefix(address, ownPrefix); ok {
-			link = path
+		if address == blankName || address == settingsName {
+			link = strings.TrimPrefix(address, ownPrefix)
 		} else if isWeb(address) {
 			link = address
 		}
@@ -121,17 +123,29 @@ func (d *Dolphin) startPage() startPage {
 }
 
 func (d *Dolphin) addressOf(name string) string {
-	if path, ok := strings.CutPrefix(name, ownPrefix); ok {
-		return d.pages + path
+	if !isOwn(name) {
+		return name
 	}
-	return name
+	path := name[len(ownPrefix):]
+	if !slices.Contains(ownPaths, path) {
+		path = noPagePath
+	}
+	return d.pages + path
 }
 
 func (d *Dolphin) nameOf(address string) string {
-	if path, ok := strings.CutPrefix(address, d.pages); ok {
-		return ownPrefix + path
+	if !isOwn(address) && !strings.HasPrefix(address, d.pages) {
+		return address
 	}
-	return address
+	path, ok := strings.CutPrefix(address, d.pages)
+	if !ok || !slices.Contains(ownPaths, path) {
+		path = noPagePath
+	}
+	return ownPrefix + path
+}
+
+func isOwn(address string) bool {
+	return strings.HasPrefix(strings.ToLower(address), ownPrefix)
 }
 
 func problemPage(t trouble) string {
