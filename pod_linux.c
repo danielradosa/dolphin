@@ -24,13 +24,14 @@ enum {
 	firstDigitKey = 10,
 	portalTimeout = 500,
 	portalPrefersDark = 1,
+	wipeTimeout = 2000,
 };
 
 typedef struct {
 	int id;
 	WebKitWebView *web;
 	char *pageURL;
-	gboolean showingError;
+	gboolean showingError, opening;
 	guint status;
 	guint shownStatus;
 	int upgrades;
@@ -52,7 +53,7 @@ static struct {
 	WebKitSettings *settings;
 	GHashTable *tabs;
 	GPtrArray *tabItems;
-	Tab *active;
+	Tab *active, *fullscreen;
 	int lastTab;
 	char *mode, *keyScript, *pageScript;
 	WebKitUserContentFilterStore *filterStore;
@@ -62,7 +63,7 @@ static struct {
 	guint nextRule;
 	gboolean filterFailed;
 	FiltersDone filtersDone;
-	gboolean ready, editing, typing, submitting, settingText;
+	gboolean ready, editing, typing, submitting, settingText, saveHistory;
 } pod;
 
 static void showProblem(Tab *tab, char *kind, const char *detail, const char *url, gboolean needsHTTP);
@@ -549,10 +550,12 @@ static void loadChanged(WebKitWebView *web, WebKitLoadEvent event, gpointer data
 	switch (event) {
 		case WEBKIT_LOAD_STARTED:
 			tab->status = 0;
+			tab->opening = TRUE;
 			break;
 		case WEBKIT_LOAD_REDIRECTED:
 			break;
 		case WEBKIT_LOAD_COMMITTED:
+			tab->opening = FALSE;
 			tab->shownStatus = tab->showingError ? 0 : tab->status;
 			tab->showingError = FALSE;
 			setPageURL(tab, webkit_web_view_get_uri(web));
@@ -560,6 +563,7 @@ static void loadChanged(WebKitWebView *web, WebKitLoadEvent event, gpointer data
 			showPageURL(tab);
 			break;
 		case WEBKIT_LOAD_FINISHED:
+			tab->opening = FALSE;
 			if (tab->shownStatus >= firstErrorStatus) {
 				webkit_web_view_evaluate_javascript(web,
 					"!document.scripts.length && !document.body?.textContent.trim() && "
@@ -649,8 +653,27 @@ static gboolean certificateFailed(WebKitWebView *web, char *url, GTlsCertificate
 	return TRUE;
 }
 
+static void setBarsVisible(gboolean visible) {
+	gtk_widget_set_visible(pod.line, visible);
+	gtk_widget_set_visible(pod.strip, visible && pod.tabItems->len > 1);
+}
+
+static void leaveFullscreen(void) {
+	if (!pod.fullscreen) {
+		return;
+	}
+	WebKitWebView *web = pod.fullscreen->web;
+	pod.fullscreen = NULL;
+	setBarsVisible(TRUE);
+	gtk_window_unfullscreen(GTK_WINDOW(pod.window));
+	webkit_web_view_evaluate_javascript(web, "document.exitFullscreen()", -1, NULL, NULL, NULL, NULL, NULL);
+}
+
 static void webProcessStopped(WebKitWebView *web, WebKitWebProcessTerminationReason reason, gpointer data) {
 	Tab *tab = data;
+	if (tab == pod.fullscreen) {
+		leaveFullscreen();
+	}
 	if (tab->pageURL) {
 		showProblem(tab, "crashed", NULL, tab->pageURL, FALSE);
 	}
@@ -667,8 +690,9 @@ static void upgrade(Tab *tab, const char *url) {
 	g_free(secure);
 }
 
-static gboolean mayBeInFrame(Tab *tab, WebKitNavigationAction *action) {
-	return g_str_has_prefix(chars(tab->pageURL), "http://") && !webkit_navigation_action_is_user_gesture(action);
+static gboolean mayMoveTab(Tab *tab, WebKitNavigationAction *action) {
+	return webkit_navigation_action_is_user_gesture(action) ||
+		(tab->opening && webkit_navigation_action_is_redirect(action));
 }
 
 static gboolean decideNavigation(Tab *tab, WebKitPolicyDecision *decision) {
@@ -698,7 +722,7 @@ static gboolean decideNavigation(Tab *tab, WebKitPolicyDecision *decision) {
 
 	if (g_ascii_strncasecmp(url, "http://", 7) == 0 && podRequiresHTTPS(chars(url))) {
 		webkit_policy_decision_ignore(decision);
-		if (!mayBeInFrame(tab, action)) {
+		if (mayMoveTab(tab, action)) {
 			upgrade(tab, url);
 		}
 		return TRUE;
@@ -753,17 +777,17 @@ static void messageReceived(WebKitUserContentManager *content, JSCValue *value, 
 	g_free(words);
 }
 
-static void setBarsVisible(gboolean visible) {
-	gtk_widget_set_visible(pod.line, visible);
-	gtk_widget_set_visible(pod.strip, visible && pod.tabItems->len > 1);
-}
-
 static gboolean fullscreenEntered(WebKitWebView *web, gpointer data) {
+	if (data != pod.active) {
+		return TRUE;
+	}
+	pod.fullscreen = data;
 	setBarsVisible(FALSE);
 	return FALSE;
 }
 
 static gboolean fullscreenLeft(WebKitWebView *web, gpointer data) {
+	pod.fullscreen = NULL;
 	setBarsVisible(TRUE);
 	return FALSE;
 }
@@ -1014,6 +1038,28 @@ static void openSession(const char *dataDir, const char *cookies) {
 	g_free(saved);
 }
 
+static void wiped(GObject *manager, GAsyncResult *result, gpointer data) {
+	webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(manager), result, NULL);
+	g_main_loop_quit(data);
+	g_main_loop_unref(data);
+}
+
+static gboolean stopWaiting(gpointer data) {
+	g_main_loop_quit(data);
+	return G_SOURCE_CONTINUE;
+}
+
+static void wipeVisitedSites(void) {
+	GMainLoop *wait = g_main_loop_new(NULL, FALSE);
+	guint timer = g_timeout_add(wipeTimeout, stopWaiting, wait);
+	webkit_website_data_manager_clear(webkit_network_session_get_website_data_manager(pod.session),
+	                                  WEBKIT_WEBSITE_DATA_ITP | WEBKIT_WEBSITE_DATA_HSTS_CACHE, 0, NULL, wiped,
+	                                  g_main_loop_ref(wait));
+	g_main_loop_run(wait);
+	g_source_remove(timer);
+	g_main_loop_unref(wait);
+}
+
 void podCreate(const char *dataDir, const char *cookies, bool saveHistory) {
 	g_set_prgname(APP_ID);
 	g_set_application_name("Dolphin");
@@ -1031,6 +1077,10 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory) {
 	g_signal_connect(gtk_settings_get_default(), "notify::" PREFERS_DARK, G_CALLBACK(useColors), NULL);
 
 	openSession(dataDir, cookies);
+	pod.saveHistory = saveHistory;
+	if (!saveHistory) {
+		wipeVisitedSites();
+	}
 	webkit_web_context_register_uri_scheme(webkit_web_context_get_default(), "dolphin", ownPageRequested, NULL, NULL);
 	pod.settings = webkit_settings_new();
 	webkit_settings_set_enable_back_forward_navigation_gestures(pod.settings, TRUE);
@@ -1068,6 +1118,9 @@ void podRun(void) {
 	gtk_window_present(GTK_WINDOW(pod.window));
 	g_idle_add(start, NULL);
 	g_main_loop_run(pod.loop);
+	if (!pod.saveHistory) {
+		wipeVisitedSites();
+	}
 }
 
 int podNewTab(void) {
@@ -1079,6 +1132,7 @@ void podSwitchTab(int id) {
 	if (!next || next == pod.active) {
 		return;
 	}
+	leaveFullscreen();
 	pod.typing = FALSE;
 	clearMessage();
 	pod.active = next;
@@ -1094,6 +1148,9 @@ void podCloseTab(int id) {
 	Tab *tab = tabWithID(id);
 	if (!tab) {
 		return;
+	}
+	if (tab == pod.fullscreen) {
+		leaveFullscreen();
 	}
 	g_hash_table_remove(pod.tabs, GINT_TO_POINTER(id));
 	g_signal_handlers_disconnect_by_data(tab->web, tab);
@@ -1145,7 +1202,11 @@ bool podLoadURL(const char *url) {
 	}
 	pod.active->showingError = FALSE;
 	pod.active->upgrades = 0;
-	webkit_web_view_load_uri(pod.active->web, url);
+	if (g_ascii_strncasecmp(url, "http://", 7) == 0 && podRequiresHTTPS(chars(url))) {
+		upgrade(pod.active, url);
+	} else {
+		webkit_web_view_load_uri(pod.active->web, url);
+	}
 	if (!podIsBlank(chars(url))) {
 		focusPage();
 	}
