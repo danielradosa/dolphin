@@ -10,12 +10,12 @@ import (
 )
 
 var (
-	kernel32        = windows.NewLazySystemDLL("kernel32.dll")
-	getModuleHandle = kernel32.NewProc("GetModuleHandleW")
+	kernel32        							= windows.NewLazySystemDLL("kernel32.dll")
+	getModuleHandle 							= kernel32.NewProc("GetModuleHandleW")
 
-	gdi32        = windows.NewLazySystemDLL("gdi32.dll")
-	createFontW  = gdi32.NewProc("CreateFontW")
-	deleteObject = gdi32.NewProc("DeleteObject")
+	gdi32        									= windows.NewLazySystemDLL("gdi32.dll")
+	createFontW  									= gdi32.NewProc("CreateFontW")
+	deleteObject 									= gdi32.NewProc("DeleteObject")
 
 	user32                        = windows.NewLazySystemDLL("user32.dll")
 	registerClassExW              = user32.NewProc("RegisterClassExW")
@@ -40,35 +40,35 @@ var (
 )
 
 const (
-	wsOverlappedWindow = 0x00CF0000
-	wsClipChildren     = 0x02000000
-	wsChild            = 0x40000000
-	wsVisible          = 0x10000000
-	wsExClientEdge     = 0x00000200
-	esAutoHScroll      = 0x0080
+	wsOverlappedWindow 	= 0x00CF0000
+	wsClipChildren     	= 0x02000000
+	wsChild            	= 0x40000000
+	wsVisible          	= 0x10000000
+	wsExClientEdge     	= 0x00000200
+	esAutoHScroll     	= 0x0080
 
-	cwUseDefault = 0x80000000
-	swShow       = 5
-	colorWindow  = 5
-	idcArrow     = 32512
+	cwUseDefault 				= 0x80000000
+	swShow       				= 5
+	colorWindow  				= 5
+	idcArrow     				= 32512
 
-	wmDestroy = 0x0002
-	wmMove    = 0x0003
-	wmSize    = 0x0005
-	wmSetFont = 0x0030
-	wmKeyDown = 0x0100
-	wmCommand = 0x0111
-	emSetSel  = 0x00B1
+	wmDestroy 					= 0x0002
+	wmMove    					= 0x0003
+	wmSize    					= 0x0005
+	wmSetFont 					= 0x0030
+	wmKeyDown 					= 0x0100
+	wmCommand 					= 0x0111
+	emSetSel  					= 0x00B1
 
-	vkReturn  = 0x0D
-	vkControl = 0x11
+	vkReturn  					= 0x0D
+	vkControl 					= 0x11
 
-	idBtnBack   = 101
-	idBtnFwd    = 102
-	idBtnReload = 103
-	idURLEdit   = 104
+	idBtnBack   				= 101
+	idBtnFwd    				= 102
+	idBtnReload 				= 103
+	idURLEdit  					= 104
 
-	barHeight = 36
+	barHeight 					= 32
 )
 
 const titleSyncScript = `
