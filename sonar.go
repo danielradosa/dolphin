@@ -10,6 +10,11 @@ var ErrNoSearchEngine = errors.New("not a URL and no search engine configured")
 
 func Locate(input string, searchURL string) (string, error) {
 	input = strings.TrimSpace(input)
+	if input == "" {
+		return "about:blank", nil
+	}
+
+	lower := strings.ToLower(input)
 	if strings.HasPrefix(lower, "https://") ||
 		strings.HasPrefix(lower, "http://") ||
 		strings.HasPrefix(lower, "about:") ||
