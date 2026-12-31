@@ -19,6 +19,9 @@ type Dolphin struct {
 	cove       Cove
 	tide       Tide
 	buoys      map[string]string
+	skimmer    *Skimmer
+	blocked    int
+	updating   bool
 	pod        Pod
 	startURL   string
 	tabs       []*Tab
@@ -54,22 +57,26 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		buoys = make(map[string]string)
 	}
 
+	skimmer := LoadSkimmer(cove.FiltersDir(), tide)
+	domains := skimmer.BlockedDomains()
 	d := &Dolphin{
 		cove:     cove,
 		tide:     tide,
 		buoys:    buoys,
+		skimmer:  skimmer,
+		blocked:  len(domains),
 		startURL: startURL,
 	}
 
-	skimmer := LoadSkimmer(cove.FiltersDir(), tide)
 	opts := PodOptions{
 		DataDir:        cove.EngineDataDir(),
 		SaveHistory:    tide.SaveHistory,
 		Cookies:        tide.Cookies,
 		FiltersDir:     cove.FiltersDir(),
-		BlockedDomains: skimmer.BlockedDomains(),
+		BlockedDomains: domains,
+		AllowAds:       tide.adSites(),
 		RequiresHTTPS:  skimmer.RequiresHTTPS,
-		ShouldBlock:    skimmer.ShouldBlock,
+		ShouldBlock:    func(url, pageURL string) bool { return d.skimmer.ShouldBlock(url, pageURL) },
 		KeyScript:      tide.KeyScript,
 	}
 
@@ -117,6 +124,11 @@ func (d *Dolphin) handleSubmitURL(input string) {
 		return
 	}
 
+	if trimmed == ":filters" {
+		d.updateFilters()
+		return
+	}
+
 	if text, ok := strings.CutPrefix(trimmed, "/"); ok {
 		d.find(text)
 		return
@@ -129,6 +141,47 @@ func (d *Dolphin) handleSubmitURL(input string) {
 		return
 	}
 	d.pod.LoadURL(target)
+}
+
+func (d *Dolphin) updateFilters() {
+	d.showURL()
+	if !d.tide.Adblock {
+		d.pod.SetTitle("Dolphin — the ad blocker is turned off in your config")
+		return
+	}
+	if d.updating {
+		return
+	}
+	d.updating = true
+	d.pod.SetTitle("Dolphin — downloading the block list")
+
+	go func() {
+		err := UpdateFilters(d.cove.FiltersDir(), d.tide)
+		skimmer := LoadSkimmer(d.cove.FiltersDir(), d.tide)
+		domains := skimmer.BlockedDomains()
+		d.pod.Later(func() { d.useFilters(skimmer, domains, err) })
+	}()
+}
+
+func (d *Dolphin) useFilters(skimmer *Skimmer, domains []string, problem error) {
+	if problem != nil {
+		fmt.Fprintln(os.Stderr, "dolphin:", problem)
+	}
+	d.skimmer = skimmer
+	d.pod.SetBlockedDomains(domains, func(ok bool) {
+		d.updating = false
+		if ok {
+			d.blocked = len(domains)
+		}
+		switch {
+		case problem != nil:
+			d.pod.SetTitle("Dolphin — " + problem.Error())
+		case !ok:
+			d.pod.SetTitle("Dolphin — the ad blocker could not use the new list")
+		default:
+			d.pod.SetTitle(fmt.Sprintf("Dolphin — blocking %d domains, reload to use it here", len(domains)))
+		}
+	})
 }
 
 func (d *Dolphin) find(text string) {
@@ -279,6 +332,10 @@ func (d *Dolphin) showURL() {
 
 func (d *Dolphin) showTitle() {
 	title := d.tabs[d.activeTab].title
+	if title == "" && d.tide.Adblock && d.blocked == 0 {
+		d.pod.SetTitle("Dolphin — not blocking ads yet, type :filters to download the block list")
+		return
+	}
 	if title == "" {
 		d.pod.SetTitle("Dolphin")
 		return

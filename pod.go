@@ -11,6 +11,8 @@ type Pod interface {
 	Reload()
 	Find(text string)
 	FocusURLBar(start string)
+	Later(f func())
+	SetBlockedDomains(domains []string, done func(ok bool))
 	SetURLBar(text string)
 	SetTitle(title string)
 	Run()
@@ -23,7 +25,8 @@ type PodOptions struct {
 	FiltersDir		string
 	BlockedDomains	[]string
 	RequiresHTTPS	func(url string) bool
-	ShouldBlock		func(url string) bool
+	AllowAds			[]string
+	ShouldBlock		func(url, pageURL string) bool
 	KeyScript			func(send string) string
 }
 

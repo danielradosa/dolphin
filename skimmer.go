@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,7 +18,10 @@ import (
 	"time"
 )
 
-const maxListSize = 64 << 20
+const (
+	defaultList = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+	maxListSize = 64 << 20
+)
 
 type Skimmer struct {
 	tide    Tide
@@ -29,10 +33,10 @@ func LoadSkimmer(dir string, tide Tide) *Skimmer {
 	if !tide.Adblock {
 		return s
 	}
-	for _, list := range tide.Blocklists {
+	for _, list := range tide.lists() {
 		data, err := os.ReadFile(listFile(dir, list))
 		if os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr, "dolphin: %s is not downloaded yet, run: dolphin --update-filters\n", list)
+			fmt.Fprintf(os.Stderr, "dolphin: %s is not downloaded yet, type :filters in the address bar\n", list)
 			continue
 		}
 		if err == nil {
@@ -49,14 +53,28 @@ func (s *Skimmer) RequiresHTTPS(rawURL string) bool {
 	return s.tide.HTTPSOnly && isWeb(rawURL) && !s.tide.AllowsHTTP(hostOf(rawURL))
 }
 
-func (s *Skimmer) ShouldBlock(rawURL string) bool {
-	return isWeb(rawURL) && s.blocksHost(strings.TrimSuffix(withoutPort(hostOf(rawURL)), "."))
+func (s *Skimmer) ShouldBlock(rawURL, pageURL string) bool {
+	host := siteOf(rawURL)
+	return isWeb(rawURL) && covers(s.blocked, host) && !covers(s.tide.AllowAds, host) &&
+		!covers(s.tide.AllowAds, siteOf(pageURL))
+}
+
+func (t Tide) lists() []string {
+	if len(t.Blocklists) == 0 {
+		return []string{defaultList}
+	}
+	return t.Blocklists
+}
+
+func (t Tide) adSites() []string {
+	return slices.Sorted(maps.Keys(t.AllowAds))
 }
 
 func (s *Skimmer) BlockedDomains() []string {
 	domains := make([]string, 0, len(s.blocked))
 	for host := range s.blocked {
-		if _, parent, _ := strings.Cut(host, "."); !s.blocksHost(parent) {
+		_, parent, _ := strings.Cut(host, ".")
+		if !covers(s.blocked, parent) && !covers(s.tide.AllowAds, host) {
 			domains = append(domains, host)
 		}
 	}
@@ -64,14 +82,18 @@ func (s *Skimmer) BlockedDomains() []string {
 	return domains
 }
 
-func (s *Skimmer) blocksHost(host string) bool {
+func covers(domains map[string]struct{}, host string) bool {
 	for host != "" {
-		if _, ok := s.blocked[host]; ok {
+		if _, ok := domains[host]; ok {
 			return true
 		}
 		_, host, _ = strings.Cut(host, ".")
 	}
 	return false
+}
+
+func siteOf(rawURL string) string {
+	return strings.TrimSuffix(withoutPort(hostOf(rawURL)), ".")
 }
 
 func isWeb(rawURL string) bool {
@@ -147,22 +169,17 @@ func listFile(dir, list string) string {
 }
 
 func UpdateFilters(dir string, tide Tide) error {
-	lists := tide.Blocklists
-	if len(lists) == 0 {
-		return errors.New("no lists to download, add lines like this to your config: blocklist https://example.com/hosts")
-	}
-	failed := 0
-	for _, list := range lists {
+	var problems []string
+	for _, list := range tide.lists() {
 		count, err := downloadList(dir, list, tide)
 		if err != nil {
-			failed++
-			fmt.Fprintf(os.Stderr, "dolphin: %s: %v\n", list, err)
+			problems = append(problems, fmt.Sprintf("%s: %v", list, err))
 			continue
 		}
 		fmt.Printf("%s: %d domains\n", list, count)
 	}
-	if failed > 0 {
-		return fmt.Errorf("%d of %d lists failed, their last saved copies stay in use", failed, len(lists))
+	if len(problems) > 0 {
+		return errors.New("block list not updated, " + strings.Join(problems, "; "))
 	}
 	return nil
 }

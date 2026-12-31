@@ -8,7 +8,9 @@ package main
 
 void podCreate(const char *cookies, bool saveHistory);
 void podSetKeys(const char *script);
-void podSetFilters(const char *dir, const char *id, const char *domains);
+void podSetFilters(const char *dir, const char *id, const char *domains, const char *allowed);
+void podApplyFilters(void);
+void podWake(void);
 void podRun(void);
 int podNewTab(void);
 void podSwitchTab(int tab);
@@ -29,14 +31,18 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"strings"
+	"sync"
 	"unsafe"
 )
 
 const sendToMac = "action => webkit.messageHandlers.dolphin.postMessage(action)"
 
 type macPod struct {
-	opts     PodOptions
-	whistles Whistles
+	opts        PodOptions
+	whistles    Whistles
+	filtersDone func(ok bool)
+	queueLock   sync.Mutex
+	queue       []func()
 }
 
 var activePod *macPod
@@ -46,24 +52,47 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 	withCString(opts.Cookies, func(cookies *C.char) {
 		C.podCreate(cookies, C.bool(opts.SaveHistory))
 	})
-	activePod.setFilters()
+	activePod.setFilters(opts.BlockedDomains)
 	if opts.KeyScript != nil {
 		withCString(opts.KeyScript(sendToMac), func(script *C.char) { C.podSetKeys(script) })
 	}
 	return activePod, nil
 }
 
-func (p *macPod) setFilters() {
-	if len(p.opts.BlockedDomains) == 0 {
-		return
-	}
-	domains := strings.Join(p.opts.BlockedDomains, "\n")
-	id := fmt.Sprintf("%x", sha256.Sum256([]byte(domains)))
+func (p *macPod) setFilters(blocked []string) {
+	domains := strings.Join(blocked, "\n")
+	allowed := strings.Join(p.opts.AllowAds, "\n")
+	id := fmt.Sprintf("%x", sha256.Sum256([]byte(domains+"\n\n"+allowed)))
 	withCString(p.opts.FiltersDir, func(dir *C.char) {
 		withCString(id, func(id *C.char) {
-			withCString(domains, func(domains *C.char) { C.podSetFilters(dir, id, domains) })
+			withCString(domains, func(domains *C.char) {
+				withCString(allowed, func(allowed *C.char) { C.podSetFilters(dir, id, domains, allowed) })
+			})
 		})
 	})
+}
+
+func (p *macPod) SetBlockedDomains(domains []string, done func(ok bool)) {
+	p.filtersDone = done
+	p.setFilters(domains)
+	C.podApplyFilters()
+}
+
+func (p *macPod) Later(f func()) {
+	p.queueLock.Lock()
+	p.queue = append(p.queue, f)
+	p.queueLock.Unlock()
+	C.podWake()
+}
+
+func (p *macPod) runQueue() {
+	p.queueLock.Lock()
+	queue := p.queue
+	p.queue = nil
+	p.queueLock.Unlock()
+	for _, f := range queue {
+		f()
+	}
 }
 
 func withCString(s string, use func(*C.char)) {
@@ -160,6 +189,13 @@ func podTabEvent(event *C.char, tab C.int) {
 		w.OnTabPicked(int(tab))
 	case "closed":
 		w.OnTabClosed(int(tab))
+	case "wake":
+		activePod.runQueue()
+	case "filters_ready", "filters_failed":
+		if done := activePod.filtersDone; done != nil {
+			activePod.filtersDone = nil
+			done(name == "filters_ready")
+		}
 	default:
 		w.OnAction(name)
 	}

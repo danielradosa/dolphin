@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -189,6 +190,7 @@ type winPod struct {
 	lastTab     int
 	picked      int
 	stripShown  bool
+	queueLock   sync.Mutex
 	queue       []func()
 	ready       bool
 	closed      bool
@@ -447,13 +449,35 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 }
 
 func (p *winPod) later(f func()) {
+	p.queueLock.Lock()
 	p.queue = append(p.queue, f)
+	p.queueLock.Unlock()
 	postMessageW.Call(p.hwnd, wmRunQueue, 0, 0)
 }
 
+func (p *winPod) Later(f func()) { p.later(f) }
+
+func (p *winPod) SetBlockedDomains(domains []string, done func(ok bool)) {
+	p.opts.BlockedDomains = domains
+	for _, t := range p.tabs {
+		if t.ready {
+			p.startBlocking(t)
+		}
+	}
+	done(true)
+}
+
+func (p *winPod) startBlocking(t *winTab) {
+	if len(p.opts.BlockedDomains) > 0 && p.opts.ShouldBlock != nil && !t.blocking {
+		t.blockRequests(p.environment, p.opts.ShouldBlock)
+	}
+}
+
 func (p *winPod) runQueue() {
+	p.queueLock.Lock()
 	queue := p.queue
 	p.queue = nil
+	p.queueLock.Unlock()
 	for _, f := range queue {
 		if p.closed {
 			return
@@ -561,9 +585,7 @@ func (p *winPod) finishSetUp(t *winTab) {
 	if t.popup != nil {
 		t.popup.setView(t.view)
 	}
-	if len(p.opts.BlockedDomains) > 0 && p.opts.ShouldBlock != nil {
-		t.blockRequests(p.environment, p.opts.ShouldBlock)
-	}
+	p.startBlocking(t)
 	if t.popup != nil {
 		t.popup.finish()
 	}

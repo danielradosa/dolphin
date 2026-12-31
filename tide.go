@@ -16,6 +16,7 @@ type Tide struct {
 	Adblock				bool
 	AllowHTTP			map[string]bool
 	Blocklists		[]string
+	AllowAds			map[string]struct{}
 	Binds					map[string]string
 	Searches			map[string]string // prefix -> search URL
 }
@@ -29,6 +30,7 @@ func DefaultTide() Tide {
 		HTTPSOnly:			true,
 		Adblock:				true,
 		AllowHTTP:			make(map[string]bool),
+		AllowAds:				make(map[string]struct{}),
 		Binds:					DefaultBinds(),
 		Searches:				make(map[string]string),
 	}
@@ -79,6 +81,14 @@ func LoadTide(path string) (Tide, error) {
 				continue
 			case "blocklist":
 				t.Blocklists = append(t.Blocklists, fields[1])
+				continue
+			case "allow_ads":
+				host := strings.ToLower(fields[1])
+				if isDomain(host) {
+					t.AllowAds[host] = struct{}{}
+				} else {
+					fmt.Fprintf(os.Stderr, "dolphin: config line %d: allow_ads needs a site like example.com, not %q\n", lineNum, fields[1])
+				}
 				continue
 			}
 		}

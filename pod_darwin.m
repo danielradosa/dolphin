@@ -42,6 +42,7 @@ enum {
 @property(strong) WKContentRuleListStore *filterStore;
 @property(copy) NSString *filterID;
 @property(copy) NSArray<NSString *> *blockedDomains;
+@property(copy) NSArray<NSString *> *adSites;
 @property BOOL ready;
 @property BOOL typing;
 @property BOOL submitting;
@@ -51,6 +52,11 @@ static MacPod *pod;
 
 static NSString *text(const char *s) {
 	return [NSString stringWithUTF8String:s] ?: @"";
+}
+
+static NSArray<NSString *> *lines(const char *s) {
+	NSString *all = text(s);
+	return all.length > 0 ? [all componentsSeparatedByString:@"\n"] : @[];
 }
 
 static char *chars(NSString *s) {
@@ -316,7 +322,7 @@ static void wipeSavedCookies(void) {
 	[NSApp activateIgnoringOtherApps:YES];
 
 	[self applyCookiePolicy:^{
-		[self applyFilters:^{
+		[self applyFilters:^(BOOL ok) {
 			self.ready = YES;
 			podReady();
 		}];
@@ -333,8 +339,9 @@ static void wipeSavedCookies(void) {
 		completionHandler:done];
 }
 
-- (void)applyFilters:(void (^)(void))done {
+- (void)applyFilters:(void (^)(BOOL ok))done {
 	NSMutableSet *current = [NSMutableSet new];
+	NSMutableArray<WKContentRuleList *> *filters = [NSMutableArray new];
 	dispatch_group_t group = dispatch_group_create();
 	for (NSUInteger start = 0; start < self.blockedDomains.count; start += maxRulesPerFilter) {
 		NSRange range = NSMakeRange(start, MIN(maxRulesPerFilter, self.blockedDomains.count - start));
@@ -343,7 +350,7 @@ static void wipeSavedCookies(void) {
 		dispatch_group_enter(group);
 		[self filterNamed:name domains:range done:^(WKContentRuleList *filter, NSError *error) {
 			if (filter) {
-				[self.config.userContentController addContentRuleList:filter];
+				[filters addObject:filter];
 			} else {
 				fprintf(stderr, "dolphin: ad blocker error: %s\n", error.localizedDescription.UTF8String);
 			}
@@ -351,8 +358,15 @@ static void wipeSavedCookies(void) {
 		}];
 	}
 	dispatch_group_notify(group, dispatch_get_main_queue(), ^{
-		[self removeFiltersExcept:current];
-		done();
+		if (filters.count > 0 || current.count == 0) {
+			WKUserContentController *content = self.config.userContentController;
+			[content removeAllContentRuleLists];
+			for (WKContentRuleList *filter in filters) {
+				[content addContentRuleList:filter];
+			}
+			[self removeFiltersExcept:current];
+		}
+		done(filters.count == current.count);
 	});
 }
 
@@ -378,6 +392,16 @@ static void wipeSavedCookies(void) {
 		[rules addObject:@{
 			@"trigger" : @{ @"url-filter" : [NSString stringWithFormat:@"^[^:]+://+([^:/]+\\.)?%@[:/]", host] },
 			@"action" : @{ @"type" : @"block" }
+		}];
+	}
+	if (self.adSites.count > 0) {
+		NSMutableArray *sites = [NSMutableArray new];
+		for (NSString *site in self.adSites) {
+			[sites addObject:[@"*" stringByAppendingString:site]];
+		}
+		[rules addObject:@{
+			@"trigger" : @{ @"url-filter" : @".*", @"if-domain" : sites },
+			@"action" : @{ @"type" : @"ignore-previous-rules" }
 		}];
 	}
 	NSData *json = [NSJSONSerialization dataWithJSONObject:rules options:0 error:nil];
@@ -720,10 +744,19 @@ void podSetKeys(const char *script) {
 	[content addScriptMessageHandler:pod contentWorld:world name:@"dolphin"];
 }
 
-void podSetFilters(const char *dir, const char *filterID, const char *domains) {
+void podSetFilters(const char *dir, const char *filterID, const char *domains, const char *allowed) {
 	pod.filterStore = [WKContentRuleListStore storeWithURL:[NSURL fileURLWithPath:text(dir) isDirectory:YES]];
 	pod.filterID = text(filterID);
-	pod.blockedDomains = [text(domains) componentsSeparatedByString:@"\n"];
+	pod.blockedDomains = lines(domains);
+	pod.adSites = lines(allowed);
+}
+
+void podApplyFilters(void) {
+	[pod applyFilters:^(BOOL ok) { podTabEvent(ok ? "filters_ready" : "filters_failed", 0); }];
+}
+
+void podWake(void) {
+	dispatch_async(dispatch_get_main_queue(), ^{ podTabEvent("wake", 0); });
 }
 
 void podRun(void) {

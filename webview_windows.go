@@ -105,6 +105,7 @@ type winTab struct {
 	view      *edge.ICoreWebView2
 	popup     *popup
 	ready     bool
+	blocking  bool
 	url       string
 	waiting   string
 	upgrades  int
@@ -155,7 +156,8 @@ func (t *winTab) title() string {
 	return title
 }
 
-func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shouldBlock func(url string) bool) {
+func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shouldBlock func(url, pageURL string) bool) {
+	t.blocking = true
 	t.on(viewAddWebResourceRequested, func(object *comObject) {
 		args := (*edge.ICoreWebView2WebResourceRequestedEventArgs)(unsafe.Pointer(object))
 		request, err := args.GetRequest()
@@ -163,7 +165,7 @@ func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shoul
 			return
 		}
 		defer request.Release()
-		if url, err := request.GetUri(); err != nil || !shouldBlock(url) {
+		if url, err := request.GetUri(); err != nil || !shouldBlock(url, t.url) {
 			return
 		}
 		response, err := environment.CreateWebResourceResponse(nil, 403, "Blocked", "")
@@ -184,7 +186,7 @@ func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shoul
 	if view22 == nil {
 		t.browser.AddWebResourceRequestedFilter("*", edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
 		t.on(viewAddFrameNavigationStarting, func(args *comObject) {
-			if shouldBlock(args.text(navigationGetURL)) {
+			if shouldBlock(args.text(navigationGetURL), t.url) {
 				args.vtbl[navigationPutCancel].Call(uintptr(unsafe.Pointer(args)), 1)
 			}
 		})
