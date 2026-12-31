@@ -2,7 +2,10 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
@@ -125,6 +128,7 @@ type winPod struct {
 	urlEdit   uintptr
 	font      uintptr
 	browser   *edge.Chromium
+	opts      PodOptions
 	whistles  Whistles
 	ready     bool
 	closed    bool
@@ -132,7 +136,7 @@ type winPod struct {
 
 var activePod *winPod
 
-func NewPod(w Whistles) (Pod, error) {
+func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 	if setProcessDpiAwarenessContext.Find() == nil {
 		setProcessDpiAwarenessContext.Call(^uintptr(3))
 	}
@@ -173,14 +177,31 @@ func NewPod(w Whistles) (Pod, error) {
 		return nil, fmt.Errorf("create window: %w", err)
 	}
 
+	browser := edge.NewChromium()
+	browser.DataPath = opts.DataDir
+	browser.AdditionalBrowserArgs = []string{
+		"--disable-background-networking",
+		"--disable-component-update",
+		"--disable-sync",
+		"--disable-domain-reliability",
+		"--disable-client-side-phishing-detection",
+		"--disable-features=AutofillServerCommunication,OptimizationHints,MediaRouter,msSmartScreenProtection",
+		"--no-first-run",
+		"--no-default-browser-check",
+	}
+
 	p := &winPod{
 		hwnd:     hwnd,
-		browser:  edge.NewChromium(),
+		browser:  browser,
+		opts:     opts,
 		whistles: w,
 	}
 	p.createToolbar(hInstance)
 
 	p.browser.NavigationCompletedCallback = func(sender *edge.ICoreWebView2, _ *edge.ICoreWebView2NavigationCompletedEventArgs) {
+		if p.opts.Cookies == "none" {
+			p.clearCookies()
+		}
 		if p.whistles.OnURLChange != nil {
 			if src, err := sender.GetSource(); err == nil {
 				p.whistles.OnURLChange(src)
@@ -283,6 +304,48 @@ func (p *winPod) readURLBar() string {
 	return windows.UTF16ToString(buf)
 }
 
+func (p *winPod) clearCookies() {
+	if !p.ready || p.browser == nil {
+		return
+	}
+	cm, err := p.browser.GetCookieManager()
+	if err != nil {
+		return
+	}
+	defer cm.Release()
+	_ = cm.DeleteAllCookies()
+}
+
+func wipeEngineHistory(dataDir string) bool {
+	if dataDir == "" {
+		return true
+	}
+	profileDir := filepath.Join(dataDir, "EBWebView", "Default")
+	historyFiles := []string{
+		"History",
+		"History-journal",
+		"History-wal",
+		"History-shm",
+		"Visited Links",
+		"Top Sites",
+		"Top Sites-journal",
+		"Top Sites-wal",
+		"Top Sites-shm",
+		"Shortcuts",
+		"Shortcuts-journal",
+		"Shortcuts-wal",
+		"Shortcuts-shm",
+	}
+	allGone := true
+	for _, name := range historyFiles {
+		err := os.Remove(filepath.Join(profileDir, name))
+		if err != nil && !os.IsNotExist(err) {
+			allGone = false
+		}
+	}
+	return allGone
+}
+
 func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	switch msg {
 	case wmSize:
@@ -310,6 +373,9 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	case wmDestroy:
 		if activePod != nil {
 			activePod.closed = true
+			if activePod.opts.Cookies == "session" || activePod.opts.Cookies == "none" {
+				activePod.clearCookies()
+			}
 			if activePod.browser != nil {
 				activePod.browser.ShuttingDown()
 			}
@@ -371,11 +437,22 @@ func (p *winPod) Run() {
 	updateWindow.Call(p.hwnd)
 	p.layout()
 
+	if !p.opts.SaveHistory {
+		wipeEngineHistory(p.opts.DataDir)
+	}
+
 	p.browser.Embed(p.hwnd)
 	if p.closed {
 		return
 	}
 	p.ready = true
+
+	_ = p.browser.PutIsGeneralAutofillEnabled(false)
+	_ = p.browser.PutIsPasswordAutosaveEnabled(false)
+	if p.opts.Cookies == "session" || p.opts.Cookies == "none" {
+		p.clearCookies()
+	}
+
 	p.browser.Init(titleSyncScript)
 	p.browser.SetPadding(edge.Rect{Top: p.dpiScale(barHeight)})
 	p.layout()
@@ -411,5 +488,12 @@ func (p *winPod) Run() {
 
 		translateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		dispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+	}
+
+	if !p.opts.SaveHistory {
+		deadline := time.Now().Add(time.Second)
+		for !wipeEngineHistory(p.opts.DataDir) && time.Now().Before(deadline) {
+			time.Sleep(25 * time.Millisecond)
+		}
 	}
 }

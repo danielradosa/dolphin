@@ -1,0 +1,62 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+type Cove struct {
+	Config	string
+	Cache		string
+	Data		string
+}
+
+func OpenCove() (Cove, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Cove{}, err
+	}
+
+	var c Cove
+	if runtime.GOOS == "windows" {
+		cfgBase, err := os.UserConfigDir() // %appdata%
+		if err != nil {
+			cfgBase = home
+		}
+		cacheBase, err := os.UserCacheDir() // %localappdata%
+		if err != nil {
+			cacheBase = cfgBase
+		}
+		c.Config = xdgOr("XDG_CONFIG_HOME", filepath.Join(cfgBase, "dolphin"))
+		c.Cache = xdgOr("XDG_CACHE_HOME", filepath.Join(cacheBase, "dolphin", "cache"))
+		c.Data = xdgOr("XDG_DATA_HOME", filepath.Join(cacheBase, "dolphin", "data"))
+	} else {
+		// mac & linux
+		c.Config = xdgOr("XDG_CONFIG_HOME", filepath.Join(home, ".config", "dolphin"))
+		c.Cache = xdgOr("XDG_CACHE_HOME", filepath.Join(home, ".cache", "dolphin"))
+		c.Data = xdgOr("XDG_DATA_HOME", filepath.Join(home, ".local", "share", "dolphin"))
+	}
+
+	return c, nil
+}
+
+func xdgOr(envKey, fallback string) string {
+	if v := os.Getenv(envKey); v != "" {
+		return filepath.Join(v, "dolphin")
+	}
+	return fallback
+}
+
+func (c Cove) ConfigFile()		string { return filepath.Join(c.Config, "config") }
+func (c Cove) BookmarksFile()	string { return filepath.Join(c.Config, "bookmarks") }
+func (c Cove) EngineDataDir() string { return filepath.Join(c.Data, "engine") }
+
+func (c Cove) EnsureDirs() error {
+	for _, dir := range []string{c.Config, c.Cache, c.Data, c.EngineDataDir()} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	return nil
+}

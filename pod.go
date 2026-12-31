@@ -10,6 +10,12 @@ type Pod interface {
 	Run()
 }
 
+type PodOptions struct {
+	DataDir				string
+	SaveHistory		bool
+	Cookies				string
+}
+
 type Whistles struct {
 	OnReady					func()
 	OnSubmitURL			func(input string)

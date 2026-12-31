@@ -3,24 +3,40 @@ package main
 import "fmt"
 
 type Dolphin struct {
-	pod 				Pod
-	searchURL		string
-	startURL		string
+	cove      Cove
+	pod       Pod
+	searchURL string
+	startURL  string
 }
 
 func NewDolphin(startURL string) (*Dolphin, error) {
+	cove, err := OpenCove()
+	if err != nil {
+		return nil, err
+	}
+	if err := cove.EnsureDirs(); err != nil {
+		return nil, err
+	}
+
 	d := &Dolphin{
+		cove:     cove,
 		startURL: startURL,
 	}
 
-	whistles := Whistles{
-		OnReady: 				d.handleReady,
-		OnSubmitURL: 		d.handleSubmitURL,
-		OnURLChange: 		d.handleURLChange,
-		OnTitleChange:	d.handleTitleChange,
+	opts := PodOptions{
+		DataDir:     cove.EngineDataDir(),
+		SaveHistory: false,
+		Cookies:     "persistent",
 	}
 
-	pod, err := NewPod(whistles)
+	whistles := Whistles{
+		OnReady:       d.handleReady,
+		OnSubmitURL:   d.handleSubmitURL,
+		OnURLChange:   d.handleURLChange,
+		OnTitleChange: d.handleTitleChange,
+	}
+
+	pod, err := NewPod(opts, whistles)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +61,7 @@ func (d *Dolphin) handleSubmitURL(input string) {
 	target, err := Locate(input, d.searchURL)
 	if err != nil {
 		fmt.Println("dolphin:", err)
-		d.pod.SetTitle("Dolphin - " + err.Error())
+		d.pod.SetTitle("Dolphin — " + err.Error())
 		return
 	}
 	d.pod.LoadURL(target)
@@ -64,5 +80,5 @@ func (d *Dolphin) handleTitleChange(title string) {
 		d.pod.SetTitle("Dolphin")
 		return
 	}
-	d.pod.SetTitle(title + " - Dolphin")
+	d.pod.SetTitle(title + " — Dolphin")
 }
