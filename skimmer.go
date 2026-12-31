@@ -46,8 +46,11 @@ func LoadSkimmer(dir string, tide Tide) *Skimmer {
 }
 
 func (s *Skimmer) RequiresHTTPS(rawURL string) bool {
-	isWeb := strings.HasPrefix(strings.ToLower(rawURL), "http")
-	return s.tide.HTTPSOnly && isWeb && !s.tide.AllowsHTTP(hostOf(rawURL))
+	return s.tide.HTTPSOnly && isWeb(rawURL) && !s.tide.AllowsHTTP(hostOf(rawURL))
+}
+
+func (s *Skimmer) ShouldBlock(rawURL string) bool {
+	return isWeb(rawURL) && s.blocksHost(strings.TrimSuffix(withoutPort(hostOf(rawURL)), "."))
 }
 
 func (s *Skimmer) BlockedDomains() []string {
@@ -69,6 +72,17 @@ func (s *Skimmer) blocksHost(host string) bool {
 		_, host, _ = strings.Cut(host, ".")
 	}
 	return false
+}
+
+func isWeb(rawURL string) bool {
+	return strings.HasPrefix(strings.ToLower(rawURL), "http")
+}
+
+func withoutPort(host string) string {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		return name
+	}
+	return strings.Trim(host, "[]")
 }
 
 func hostOf(rawURL string) string {

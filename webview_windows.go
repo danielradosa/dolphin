@@ -1,0 +1,210 @@
+package main
+
+import (
+	"unsafe"
+
+	"github.com/wailsapp/go-webview2/pkg/edge"
+	"golang.org/x/sys/windows"
+)
+
+const (
+	comQueryInterface = 0
+	comAddRef         = 1
+	comRelease        = 2
+
+	envCreateController = 3
+	controllerClose     = 24
+	deferralComplete    = 3
+
+	viewAddNavigationStarting      = 7
+	viewAddContentLoading          = 9
+	viewAddSourceChanged           = 11
+	viewAddFrameNavigationStarting = 17
+	viewAddNewWindowRequested      = 44
+	viewAddDocumentTitleChanged    = 46
+	viewGetDocumentTitle           = 48
+	viewAddWebResourceRequested    = 55
+	viewAddWindowCloseRequested    = 59
+	view22AddRequestFilter         = 123
+
+	navigationGetURL    = 3
+	navigationPutCancel = 8
+
+	newWindowPutNewWindow    = 4
+	newWindowPutHandled      = 6
+	newWindowIsUserInitiated = 8
+	newWindowGetDeferral     = 9
+
+	allRequestSources = 0xFFFFFFFF
+)
+
+var view22ID = windows.GUID{
+	Data1: 0xDB75DFC7,
+	Data2: 0xA857,
+	Data3: 0x4632,
+	Data4: [8]byte{0xA3, 0x98, 0x69, 0x69, 0xDD, 0xE2, 0x6C, 0x0A},
+}
+
+type comObject struct {
+	vtbl *[128]edge.ComProc
+}
+
+func (o *comObject) addRef() {
+	o.vtbl[comAddRef].Call(uintptr(unsafe.Pointer(o)))
+}
+
+func (o *comObject) release() {
+	o.vtbl[comRelease].Call(uintptr(unsafe.Pointer(o)))
+}
+
+func (o *comObject) text(getter int) string {
+	var text *uint16
+	o.vtbl[getter].Call(uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(&text)))
+	if text == nil {
+		return ""
+	}
+	defer windows.CoTaskMemFree(unsafe.Pointer(text))
+	return windows.UTF16PtrToString(text)
+}
+
+type comHandler struct {
+	vtbl   *[4]uintptr
+	invoke func(result uintptr, object *comObject)
+}
+
+var comHandlerVtbl = [4]uintptr{
+	windows.NewCallback(func(_ *comHandler, _, _ uintptr) uintptr { return 0 }),
+	windows.NewCallback(func(_ *comHandler) uintptr { return 1 }),
+	windows.NewCallback(func(_ *comHandler) uintptr { return 1 }),
+	windows.NewCallback(func(h *comHandler, result uintptr, object *comObject) uintptr {
+		h.invoke(result, object)
+		return 0
+	}),
+}
+
+type popup struct {
+	args     *comObject
+	deferral *comObject
+}
+
+func (w *popup) setView(view *edge.ICoreWebView2) {
+	w.args.vtbl[newWindowPutNewWindow].Call(uintptr(unsafe.Pointer(w.args)), uintptr(unsafe.Pointer(view)))
+}
+
+func (w *popup) finish() {
+	w.deferral.vtbl[deferralComplete].Call(uintptr(unsafe.Pointer(w.deferral)))
+	w.deferral.release()
+	w.args.release()
+}
+
+type winTab struct {
+	id       int
+	browser  *edge.Chromium
+	view     *edge.ICoreWebView2
+	popup    *popup
+	ready    bool
+	url      string
+	waiting  string
+	upgrades int
+	handlers []*comHandler
+}
+
+func (t *winTab) newHandler(invoke func(result uintptr, object *comObject)) *comHandler {
+	h := &comHandler{vtbl: &comHandlerVtbl, invoke: invoke}
+	t.handlers = append(t.handlers, h)
+	return h
+}
+
+func (t *winTab) on(event int, handle func(args *comObject)) {
+	h := t.newHandler(func(_ uintptr, args *comObject) { handle(args) })
+	view := (*comObject)(unsafe.Pointer(t.view))
+	var token int64
+	view.vtbl[event].Call(
+		uintptr(unsafe.Pointer(view)),
+		uintptr(unsafe.Pointer(h)),
+		uintptr(unsafe.Pointer(&token)),
+	)
+}
+
+func (t *winTab) title() string {
+	title := (*comObject)(unsafe.Pointer(t.view)).text(viewGetDocumentTitle)
+	if isBlank(title) {
+		return ""
+	}
+	return title
+}
+
+func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shouldBlock func(url string) bool) {
+	t.on(viewAddWebResourceRequested, func(object *comObject) {
+		args := (*edge.ICoreWebView2WebResourceRequestedEventArgs)(unsafe.Pointer(object))
+		request, err := args.GetRequest()
+		if err != nil {
+			return
+		}
+		defer request.Release()
+		if url, err := request.GetUri(); err != nil || !shouldBlock(url) {
+			return
+		}
+		response, err := environment.CreateWebResourceResponse(nil, 403, "Blocked", "")
+		if err != nil {
+			return
+		}
+		_ = args.PutResponse(response)
+		_ = response.Release()
+	})
+
+	view := (*comObject)(unsafe.Pointer(t.view))
+	var view22 *comObject
+	view.vtbl[comQueryInterface].Call(
+		uintptr(unsafe.Pointer(view)),
+		uintptr(unsafe.Pointer(&view22ID)),
+		uintptr(unsafe.Pointer(&view22)),
+	)
+	if view22 == nil {
+		t.browser.AddWebResourceRequestedFilter("*", edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+		t.on(viewAddFrameNavigationStarting, func(args *comObject) {
+			if shouldBlock(args.text(navigationGetURL)) {
+				args.vtbl[navigationPutCancel].Call(uintptr(unsafe.Pointer(args)), 1)
+			}
+		})
+		return
+	}
+
+	defer view22.release()
+	everything, _ := windows.UTF16PtrFromString("*")
+	view22.vtbl[view22AddRequestFilter].Call(
+		uintptr(unsafe.Pointer(view22)),
+		uintptr(unsafe.Pointer(everything)),
+		edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+		allRequestSources,
+	)
+}
+
+func (t *winTab) clearCookies() {
+	if !t.ready {
+		return
+	}
+	view, err := t.view.QueryInterface2()
+	if err != nil {
+		return
+	}
+	defer view.Release()
+	cookies, err := view.GetCookieManager()
+	if err != nil {
+		return
+	}
+	defer cookies.Release()
+	_ = cookies.DeleteAllCookies()
+}
+
+func (t *winTab) close() {
+	t.browser.ShuttingDown()
+	if t.ready {
+		t.ready = false
+		closeController((*comObject)(unsafe.Pointer(t.browser.GetController())))
+	}
+}
+
+func closeController(controller *comObject) {
+	controller.vtbl[controllerClose].Call(uintptr(unsafe.Pointer(controller)))
+}

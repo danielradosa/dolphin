@@ -21,6 +21,7 @@ type PodOptions struct {
 	FiltersDir		string
 	BlockedDomains	[]string
 	RequiresHTTPS	func(url string) bool
+	ShouldBlock		func(url string) bool
 }
 
 type Whistles struct {

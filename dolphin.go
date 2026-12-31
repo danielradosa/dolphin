@@ -67,6 +67,7 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		FiltersDir:     cove.FiltersDir(),
 		BlockedDomains: skimmer.BlockedDomains(),
 		RequiresHTTPS:  skimmer.RequiresHTTPS,
+		ShouldBlock:    skimmer.ShouldBlock,
 	}
 
 	whistles := Whistles{

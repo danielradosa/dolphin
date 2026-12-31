@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"fmt"
-	"net"
 	"os"
 	"strings"
 )
@@ -112,11 +111,7 @@ func LoadTide(path string) (Tide, error) {
 }
 
 func (t Tide) AllowsHTTP(host string) bool {
-	name, _, err := net.SplitHostPort(host)
-	if err != nil {
-		name = strings.Trim(host, "[]")
-	}
-	return isLocalhost(host) || t.AllowHTTP[host] || t.AllowHTTP[name]
+	return isLocalhost(host) || t.AllowHTTP[host] || t.AllowHTTP[withoutPort(host)]
 }
 
 func parseBool(s string, fallback bool) bool {
