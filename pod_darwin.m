@@ -11,9 +11,11 @@ static const CGFloat buttonWidth = 32;
 @property(strong) NSWindow *window;
 @property(strong) NSTextField *urlBar;
 @property(strong) WKWebView *web;
+@property(strong) NSURL *pageURL;
 @property(copy) NSString *cookies;
 @property BOOL saveHistory;
 @property BOOL typing;
+@property BOOL submitting;
 @end
 
 static MacPod *pod;
@@ -24,6 +26,12 @@ static NSString *text(const char *s) {
 
 static char *chars(NSString *s) {
 	return (char *)(s ?: @"").UTF8String;
+}
+
+static BOOL sameOrigin(NSURL *a, NSURL *b) {
+	return [a.scheme ?: @"" isEqualToString:b.scheme ?: @""] &&
+		[a.host ?: @"" isEqualToString:b.host ?: @""] &&
+		[a.port ?: @0 isEqualToNumber:b.port ?: @0];
 }
 
 static void wipeVisitedSites(void) {
@@ -174,8 +182,14 @@ static void wipeSavedCookies(void) {
 
 - (void)submit {
 	self.typing = NO;
+	self.submitting = YES;
 	podSubmitURL(chars(self.urlBar.stringValue));
 	[self focusPage];
+	self.submitting = NO;
+}
+
+- (void)showPageURL {
+	podURLChange(chars(self.pageURL.absoluteString));
 }
 
 - (void)focusPage {
@@ -203,14 +217,24 @@ static void wipeSavedCookies(void) {
 
 - (void)controlTextDidEndEditing:(NSNotification *)note {
 	self.typing = NO;
+	BOOL pressedReturn = [note.userInfo[@"NSTextMovement"] integerValue] == NSTextMovementReturn;
+	if (!pressedReturn && !self.submitting) {
+		[self showPageURL];
+	}
 }
 
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-	if ([key isEqualToString:@"URL"]) {
-		podURLChange(chars(self.web.URL.absoluteString));
-	} else {
+	if ([key isEqualToString:@"title"]) {
 		podTitleChange(chars(self.web.title));
+	} else if (sameOrigin(self.web.URL, self.pageURL)) {
+		self.pageURL = self.web.URL;
+		[self showPageURL];
 	}
+}
+
+- (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
+	self.pageURL = web.URL;
+	[self showPageURL];
 }
 
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
@@ -218,6 +242,7 @@ static void wipeSavedCookies(void) {
 	BOOL showable = [error.domain isEqualToString:NSURLErrorDomain] &&
 		error.code != NSURLErrorCancelled && error.code != NSURLErrorUnsupportedURL;
 	if (!url || !showable) {
+		[self showPageURL];
 		return;
 	}
 	NSString *reason = CFBridgingRelease(CFXMLCreateStringByEscapingEntities(
@@ -232,7 +257,14 @@ static void wipeSavedCookies(void) {
 	createWebViewWithConfiguration:(WKWebViewConfiguration *)config
 	           forNavigationAction:(WKNavigationAction *)action
 	                windowFeatures:(WKWindowFeatures *)features {
-	[web loadRequest:action.request];
+	NSURL *url = action.request.URL;
+	if ([@[ @"http", @"https", @"file" ] containsObject:url.scheme ?: @""]) {
+		[web callAsyncJavaScript:@"window.open(url, '_top')"
+		               arguments:@{ @"url" : url.absoluteString }
+		                 inFrame:action.sourceFrame
+		          inContentWorld:WKContentWorld.defaultClientWorld
+		       completionHandler:nil];
+	}
 	return nil;
 }
 
