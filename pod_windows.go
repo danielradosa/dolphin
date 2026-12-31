@@ -391,8 +391,16 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 }
 
 func (p *winPod) LoadURL(url string) {
-	if p.ready {
-		p.browser.Navigate(url)
+	if !p.ready {
+		return
+	}
+	view, err := p.browser.GetController().GetCoreWebView2()
+	if err == nil {
+		defer view.Release()
+		err = view.Navigate(url)
+	}
+	if err != nil {
+		p.SetTitle("Dolphin — invalid address: " + url)
 	}
 }
 

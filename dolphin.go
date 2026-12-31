@@ -1,12 +1,18 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"strings"
+)
 
 type Dolphin struct {
-	cove      Cove
-	pod       Pod
-	searchURL string
-	startURL  string
+	cove       Cove
+	tide       Tide
+	buoys      map[string]string
+	pod        Pod
+	startURL   string
+	currentURL string
 }
 
 func NewDolphin(startURL string) (*Dolphin, error) {
@@ -18,15 +24,28 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		return nil, err
 	}
 
+	tide, err := LoadTide(cove.ConfigFile())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dolphin: config error:", err)
+	}
+
+	buoys, err := LoadBuoys(cove.BookmarksFile())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dolphin: bookmarks error:", err)
+		buoys = make(map[string]string)
+	}
+
 	d := &Dolphin{
 		cove:     cove,
+		tide:     tide,
+		buoys:    buoys,
 		startURL: startURL,
 	}
 
 	opts := PodOptions{
 		DataDir:     cove.EngineDataDir(),
-		SaveHistory: false,
-		Cookies:     "persistent",
+		SaveHistory: tide.SaveHistory,
+		Cookies:     tide.Cookies,
 	}
 
 	whistles := Whistles{
@@ -50,15 +69,26 @@ func (d *Dolphin) Run() {
 
 func (d *Dolphin) handleReady() {
 	d.pod.SetTitle("Dolphin")
-	if d.startURL == "" {
-		d.pod.LoadURL("about:blank")
+	if d.startURL != "" {
+		d.handleSubmitURL(d.startURL)
 		return
 	}
-	d.handleSubmitURL(d.startURL)
+	if d.tide.Homepage != "" && d.tide.Homepage != "about:blank" {
+		d.handleSubmitURL(d.tide.Homepage)
+		return
+	}
+	d.pod.LoadURL("about:blank")
 }
 
 func (d *Dolphin) handleSubmitURL(input string) {
-	target, err := Locate(input, d.searchURL)
+	trimmed := strings.TrimSpace(input)
+
+	if name, ok := strings.CutPrefix(trimmed, ":b "); ok {
+		d.saveBookmark(name)
+		return
+	}
+
+	target, err := Locate(trimmed, d.tide, d.buoys)
 	if err != nil {
 		fmt.Println("dolphin:", err)
 		d.pod.SetTitle("Dolphin — " + err.Error())
@@ -67,7 +97,23 @@ func (d *Dolphin) handleSubmitURL(input string) {
 	d.pod.LoadURL(target)
 }
 
+func (d *Dolphin) saveBookmark(name string) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if d.currentURL == "" || d.currentURL == "about:blank" {
+		d.pod.SetTitle("Dolphin — nothing to bookmark")
+		return
+	}
+	if err := AddBuoy(d.cove.BookmarksFile(), name, d.currentURL); err != nil {
+		d.pod.SetTitle("Dolphin — " + err.Error())
+		return
+	}
+	d.buoys[name] = d.currentURL
+	d.pod.SetURLBar(d.currentURL)
+	d.pod.SetTitle("Dolphin — bookmarked as " + name)
+}
+
 func (d *Dolphin) handleURLChange(u string) {
+	d.currentURL = u
 	if u == "about:blank" {
 		d.pod.SetURLBar("")
 		return

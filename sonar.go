@@ -8,13 +8,26 @@ import (
 
 var ErrNoSearchEngine = errors.New("not a URL and no search engine configured")
 
-func Locate(input string, searchURL string) (string, error) {
+func Locate(input string, tide Tide, buoys map[string]string) (string, error) {
 	input = strings.TrimSpace(input)
 	if input == "" {
 		return "about:blank", nil
 	}
 
 	lower := strings.ToLower(input)
+
+	if !strings.ContainsAny(input, " \t") {
+		if target, ok := buoys[lower]; ok {
+			return target, nil
+		}
+	}
+
+	if prefix, query, hasQuery := strings.Cut(input, " "); hasQuery {
+		if base, ok := tide.Searches[strings.ToLower(prefix)]; ok {
+			return base + url.QueryEscape(strings.TrimSpace(query)), nil
+		}
+	}
+
 	if strings.HasPrefix(lower, "https://") ||
 		strings.HasPrefix(lower, "http://") ||
 		strings.HasPrefix(lower, "about:") ||
@@ -33,10 +46,10 @@ func Locate(input string, searchURL string) (string, error) {
 		}
 	}
 
-	if searchURL == "" {
+	if tide.DefaultSearch == "" {
 		return "", ErrNoSearchEngine
 	}
-	return searchURL + url.QueryEscape(input), nil
+	return tide.DefaultSearch + url.QueryEscape(input), nil
 }
 
 func isLocalhost(s string) bool {
