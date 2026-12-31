@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
@@ -9,48 +10,97 @@ import (
 )
 
 var (
-	kernel32											= windows.NewLazySystemDLL("kernel32.dll")
-	getModuleHandle								= kernel32.NewProc("GetModuleHandleW")
-	user32												= windows.NewLazySystemDLL("user32.dll")	
+	kernel32        = windows.NewLazySystemDLL("kernel32.dll")
+	getModuleHandle = kernel32.NewProc("GetModuleHandleW")
+
+	gdi32        = windows.NewLazySystemDLL("gdi32.dll")
+	createFontW  = gdi32.NewProc("CreateFontW")
+	deleteObject = gdi32.NewProc("DeleteObject")
+
+	user32                        = windows.NewLazySystemDLL("user32.dll")
 	registerClassExW              = user32.NewProc("RegisterClassExW")
 	createWindowExW               = user32.NewProc("CreateWindowExW")
 	showWindow                    = user32.NewProc("ShowWindow")
 	updateWindow                  = user32.NewProc("UpdateWindow")
+	moveWindow                    = user32.NewProc("MoveWindow")
+	getClientRect                 = user32.NewProc("GetClientRect")
 	defWindowProcW                = user32.NewProc("DefWindowProcW")
 	getMessageW                   = user32.NewProc("GetMessageW")
 	translateMessage              = user32.NewProc("TranslateMessage")
 	dispatchMessageW              = user32.NewProc("DispatchMessageW")
 	postQuitMessage               = user32.NewProc("PostQuitMessage")
 	setWindowTextW                = user32.NewProc("SetWindowTextW")
+	getWindowTextLengthW          = user32.NewProc("GetWindowTextLengthW")
+	getWindowTextW                = user32.NewProc("GetWindowTextW")
+	sendMessageW                  = user32.NewProc("SendMessageW")
+	getKeyState                   = user32.NewProc("GetKeyState")
 	loadCursorW                   = user32.NewProc("LoadCursorW")
+	getDpiForWindow               = user32.NewProc("GetDpiForWindow")
 	setProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
 )
 
 const (
-	wsOverlappedWindow 			= 0x00CF0000
-	cwUseDefault						= 0x80000000
-	swShow									= 5
-	colorWindow							= 5
-	idcArrow								= 32512
-	
-	wmDestroy								= 0x0002
-	wmMove									= 0x0003
-	wmSize									= 0x0005
+	wsOverlappedWindow = 0x00CF0000
+	wsClipChildren     = 0x02000000
+	wsChild            = 0x40000000
+	wsVisible          = 0x10000000
+	wsExClientEdge     = 0x00000200
+	esAutoHScroll      = 0x0080
+
+	cwUseDefault = 0x80000000
+	swShow       = 5
+	colorWindow  = 5
+	idcArrow     = 32512
+
+	wmDestroy = 0x0002
+	wmMove    = 0x0003
+	wmSize    = 0x0005
+	wmSetFont = 0x0030
+	wmKeyDown = 0x0100
+	wmCommand = 0x0111
+	emSetSel  = 0x00B1
+
+	vkReturn  = 0x0D
+	vkControl = 0x11
+
+	idBtnBack   = 101
+	idBtnFwd    = 102
+	idBtnReload = 103
+	idURLEdit   = 104
+
+	barHeight = 36
 )
 
+const titleSyncScript = `
+(function() {
+  if (window !== window.top) return;
+  const send = () => window.chrome.webview.postMessage("title:" + document.title);
+  window.addEventListener("DOMContentLoaded", () => {
+    send();
+    const t = document.querySelector("title");
+    if (t) new MutationObserver(send).observe(t, { childList: true });
+  });
+  window.addEventListener("load", send);
+})();
+`
+
 type wndClassExW struct {
-	cbSize				uint32
-	style 				uint32
-	lpfnWndProc		uintptr
-	cbClsExtr			int32
-	cbWndExtra		int32
-	hInstance			uintptr
-	hIcon					uintptr
-	hCursor				uintptr
-	hbrBackground	uintptr
-	lpszMenuName	*uint16
+	cbSize        uint32
+	style         uint32
+	lpfnWndProc   uintptr
+	cbClsExtra    int32
+	cbWndExtra    int32
+	hInstance     uintptr
+	hIcon         uintptr
+	hCursor       uintptr
+	hbrBackground uintptr
+	lpszMenuName  *uint16
 	lpszClassName *uint16
-	hIconSm				uintptr
+	hIconSm       uintptr
+}
+
+type winRect struct {
+	left, top, right, bottom int32
 }
 
 type winPoint struct {
@@ -58,21 +108,26 @@ type winPoint struct {
 }
 
 type winMsg struct {
-	hwnd			uintptr
-	message		uint32
-	wParam		uintptr
-	lParam		uintptr
-	time 			uint32
-	pt 				winPoint
-	lPrivate	uint32
+	hwnd     uintptr
+	message  uint32
+	wParam   uintptr
+	lParam   uintptr
+	time     uint32
+	pt       winPoint
+	lPrivate uint32
 }
 
 type winPod struct {
-	hwnd			uintptr
-	browser		*edge.Chromium
+	hwnd      uintptr
+	btnBack   uintptr
+	btnFwd    uintptr
+	btnReload uintptr
+	urlEdit   uintptr
+	font      uintptr
+	browser   *edge.Chromium
 	whistles  Whistles
-	ready			bool
-	closed		bool
+	ready     bool
+	closed    bool
 }
 
 var activePod *winPod
@@ -109,7 +164,7 @@ func NewPod(w Whistles) (Pod, error) {
 		0,
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(title)),
-		wsOverlappedWindow,
+		wsOverlappedWindow|wsClipChildren,
 		cwUseDefault, cwUseDefault,
 		1200, 800,
 		0, 0, hInstance, 0,
@@ -123,6 +178,8 @@ func NewPod(w Whistles) (Pod, error) {
 		browser:  edge.NewChromium(),
 		whistles: w,
 	}
+	p.createToolbar(hInstance)
+
 	p.browser.NavigationCompletedCallback = func(sender *edge.ICoreWebView2, _ *edge.ICoreWebView2NavigationCompletedEventArgs) {
 		if p.whistles.OnURLChange != nil {
 			if src, err := sender.GetSource(); err == nil {
@@ -130,16 +187,107 @@ func NewPod(w Whistles) (Pod, error) {
 			}
 		}
 	}
+	p.browser.MessageCallback = func(msg string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+		if pageTitle, ok := strings.CutPrefix(msg, "title:"); ok && p.whistles.OnTitleChange != nil {
+			p.whistles.OnTitleChange(pageTitle)
+		}
+	}
 
 	activePod = p
 	return p, nil
 }
 
+func (p *winPod) createToolbar(hInstance uintptr) {
+	btnClass, _ := windows.UTF16PtrFromString("BUTTON")
+	editClass, _ := windows.UTF16PtrFromString("EDIT")
+	fontName, _ := windows.UTF16PtrFromString("Segoe UI")
+
+	p.font, _, _ = createFontW.Call(
+		uintptr(-p.dpiScale(15)), 0, 0, 0,
+		400, 0, 0, 0, 0, 0, 0, 0, 0,
+		uintptr(unsafe.Pointer(fontName)),
+	)
+
+	makeBtn := func(label string, id uintptr) uintptr {
+		text, _ := windows.UTF16PtrFromString(label)
+		h, _, _ := createWindowExW.Call(
+			0, uintptr(unsafe.Pointer(btnClass)), uintptr(unsafe.Pointer(text)),
+			wsChild|wsVisible,
+			0, 0, 0, 0,
+			p.hwnd, id, hInstance, 0,
+		)
+		sendMessageW.Call(h, wmSetFont, p.font, 1)
+		return h
+	}
+
+	p.btnBack = makeBtn("<", idBtnBack)
+	p.btnFwd = makeBtn(">", idBtnFwd)
+	p.btnReload = makeBtn("↻", idBtnReload)
+
+	empty, _ := windows.UTF16PtrFromString("")
+	p.urlEdit, _, _ = createWindowExW.Call(
+		wsExClientEdge, uintptr(unsafe.Pointer(editClass)), uintptr(unsafe.Pointer(empty)),
+		wsChild|wsVisible|esAutoHScroll,
+		0, 0, 0, 0,
+		p.hwnd, idURLEdit, hInstance, 0,
+	)
+	sendMessageW.Call(p.urlEdit, wmSetFont, p.font, 1)
+}
+
+func (p *winPod) dpiScale(px int32) int32 {
+	if getDpiForWindow.Find() != nil {
+		return px
+	}
+	dpi, _, _ := getDpiForWindow.Call(p.hwnd)
+	if dpi == 0 {
+		return px
+	}
+	return px * int32(dpi) / 96
+}
+
+func (p *winPod) layout() {
+	var rc winRect
+	getClientRect.Call(p.hwnd, uintptr(unsafe.Pointer(&rc)))
+	width := rc.right - rc.left
+
+	pad := p.dpiScale(4)
+	btnW := p.dpiScale(32)
+	btnH := p.dpiScale(28)
+
+	x := pad
+	moveWindow.Call(p.btnBack, uintptr(x), uintptr(pad), uintptr(btnW), uintptr(btnH), 1)
+	x += btnW + pad
+	moveWindow.Call(p.btnFwd, uintptr(x), uintptr(pad), uintptr(btnW), uintptr(btnH), 1)
+	x += btnW + pad
+	moveWindow.Call(p.btnReload, uintptr(x), uintptr(pad), uintptr(btnW), uintptr(btnH), 1)
+	x += btnW + pad
+
+	urlW := width - x - pad
+	if urlW < 50 {
+		urlW = 50
+	}
+	moveWindow.Call(p.urlEdit, uintptr(x), uintptr(pad), uintptr(urlW), uintptr(btnH), 1)
+
+	if p.ready {
+		p.browser.Resize()
+	}
+}
+
+func (p *winPod) readURLBar() string {
+	n, _, _ := getWindowTextLengthW.Call(p.urlEdit)
+	if n == 0 {
+		return ""
+	}
+	buf := make([]uint16, n+1)
+	getWindowTextW.Call(p.urlEdit, uintptr(unsafe.Pointer(&buf[0])), n+1)
+	return windows.UTF16ToString(buf)
+}
+
 func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	switch msg {
 	case wmSize:
-		if activePod != nil && activePod.ready {
-			activePod.browser.Resize()
+		if activePod != nil {
+			activePod.layout()
 		}
 		return 0
 	case wmMove:
@@ -147,11 +295,26 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			_ = activePod.browser.NotifyParentWindowPositionChanged()
 		}
 		return 0
+	case wmCommand:
+		if activePod != nil {
+			switch wParam & 0xFFFF {
+			case idBtnBack:
+				activePod.Back()
+			case idBtnFwd:
+				activePod.Forward()
+			case idBtnReload:
+				activePod.Reload()
+			}
+		}
+		return 0
 	case wmDestroy:
 		if activePod != nil {
 			activePod.closed = true
 			if activePod.browser != nil {
 				activePod.browser.ShuttingDown()
+			}
+			if activePod.font != 0 {
+				deleteObject.Call(activePod.font)
 			}
 		}
 		postQuitMessage.Call(0)
@@ -170,23 +333,31 @@ func (p *winPod) LoadURL(url string) {
 func (p *winPod) Back() {
 	if p.ready {
 		p.browser.Eval("history.back()")
+		p.browser.Focus()
 	}
 }
 
 func (p *winPod) Forward() {
 	if p.ready {
 		p.browser.Eval("history.forward()")
+		p.browser.Focus()
 	}
 }
 
 func (p *winPod) Reload() {
 	if p.ready {
 		p.browser.Eval("location.reload()")
+		p.browser.Focus()
 	}
 }
 
 func (p *winPod) SetURLBar(text string) {
-	// will set up next
+	if p.urlEdit == 0 {
+		return
+	}
+	if ptr, err := windows.UTF16PtrFromString(text); err == nil {
+		setWindowTextW.Call(p.urlEdit, uintptr(unsafe.Pointer(ptr)))
+	}
 }
 
 func (p *winPod) SetTitle(title string) {
@@ -198,13 +369,16 @@ func (p *winPod) SetTitle(title string) {
 func (p *winPod) Run() {
 	showWindow.Call(p.hwnd, swShow)
 	updateWindow.Call(p.hwnd)
+	p.layout()
 
 	p.browser.Embed(p.hwnd)
 	if p.closed {
 		return
 	}
 	p.ready = true
-	p.browser.Resize()
+	p.browser.Init(titleSyncScript)
+	p.browser.SetPadding(edge.Rect{Top: p.dpiScale(barHeight)})
+	p.layout()
 	_ = p.browser.Show()
 
 	if p.whistles.OnReady != nil {
@@ -217,6 +391,24 @@ func (p *winPod) Run() {
 		if int32(r) <= 0 {
 			break
 		}
+
+		if msg.hwnd == p.urlEdit && msg.message == wmKeyDown {
+			if msg.wParam == vkReturn {
+				if p.whistles.OnSubmitURL != nil {
+					p.whistles.OnSubmitURL(p.readURLBar())
+				}
+				p.browser.Focus()
+				continue
+			}
+			if msg.wParam == 'A' {
+				ctrl, _, _ := getKeyState.Call(vkControl)
+				if int16(ctrl) < 0 {
+					sendMessageW.Call(p.urlEdit, emSetSel, 0, ^uintptr(0))
+					continue
+				}
+			}
+		}
+
 		translateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		dispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
 	}
