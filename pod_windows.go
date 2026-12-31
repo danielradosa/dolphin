@@ -632,6 +632,7 @@ func (p *winPod) openPopup(from *winTab, args *comObject) {
 
 func (p *winPod) keepHTTPS(t *winTab, args *comObject) {
 	url := args.text(navigationGetURL)
+	t.opening = withoutFragment(url)
 	if !p.needsUpgrade(url) {
 		return
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
@@ -107,6 +108,7 @@ type winTab struct {
 	ready     bool
 	blocking  bool
 	url       string
+	opening   string
 	waiting   string
 	upgrades  int
 	keyPrefix string
@@ -165,7 +167,7 @@ func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shoul
 			return
 		}
 		defer request.Release()
-		if url, err := request.GetUri(); err != nil || !shouldBlock(url, t.url) {
+		if url, err := request.GetUri(); err != nil || !shouldBlock(url, t.pageOf(url)) {
 			return
 		}
 		response, err := environment.CreateWebResourceResponse(nil, 403, "Blocked", "")
@@ -201,6 +203,18 @@ func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shoul
 		edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
 		allRequestSources,
 	)
+}
+
+func (t *winTab) pageOf(request string) string {
+	if withoutFragment(request) == t.opening {
+		return request
+	}
+	return t.url
+}
+
+func withoutFragment(url string) string {
+	url, _, _ = strings.Cut(url, "#")
+	return url
 }
 
 func (t *winTab) clearCookies() {
