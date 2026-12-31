@@ -49,6 +49,8 @@ var (
 	postMessageW                  = user32.NewProc("PostMessageW")
 	destroyWindow                 = user32.NewProc("DestroyWindow")
 	loadCursorW                   = user32.NewProc("LoadCursorW")
+	loadImageW                    = user32.NewProc("LoadImageW")
+	getSystemMetrics              = user32.NewProc("GetSystemMetrics")
 	getDpiForWindow               = user32.NewProc("GetDpiForWindow")
 	setProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
 )
@@ -63,6 +65,11 @@ const (
 	swHide       				= 0
 	swShow       				= 5
 	idcArrow     				= 32512
+	iconResource 				= 1
+	imageIcon    				= 1
+	sharedImage  				= 0x8000
+	iconWidth    				= 11
+	smallIconWidth				= 49
 
 	wmDestroy 					= 0x0002
 	wmMove    					= 0x0003
@@ -214,6 +221,8 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 		lpfnWndProc:   windows.NewCallback(wndProc),
 		hInstance:     hInstance,
+		hIcon:         loadIcon(hInstance, iconWidth),
+		hIconSm:       loadIcon(hInstance, smallIconWidth),
 		hCursor:       cursor,
 		lpszClassName: className,
 	}
@@ -245,6 +254,12 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 	activePod = p
 	p.applyTheme()
 	return p, nil
+}
+
+func loadIcon(hInstance, metric uintptr) uintptr {
+	size, _, _ := getSystemMetrics.Call(metric)
+	icon, _, _ := loadImageW.Call(hInstance, iconResource, imageIcon, size, size, sharedImage)
+	return icon
 }
 
 func (p *winPod) createURLEdit(hInstance uintptr) {

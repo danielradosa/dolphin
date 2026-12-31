@@ -1,3 +1,5 @@
+<img src="assets/icon.svg" width="112" alt="">
+
 # Dolphin
 
 A small web browser for macOS and Windows that you drive from the keyboard.
@@ -5,9 +7,8 @@ A small web browser for macOS and Windows that you drive from the keyboard.
 It uses the web engine your computer already has (WebKit on macOS, WebView2 on Windows), blocks ads and trackers, and keeps its settings in one plain text file.
 
 <p>
-  <a href="https://github.com/danielradosa/dolphin/releases/latest/download/dolphin.dmg"><kbd>&nbsp;<br>&nbsp;&nbsp;Download for macOS (.dmg)&nbsp;&nbsp;<br>&nbsp;</kbd></a>
-  &nbsp;
-  <a href="https://github.com/danielradosa/dolphin/releases/latest/download/dolphin.exe"><kbd>&nbsp;<br>&nbsp;&nbsp;Download for Windows (.exe)&nbsp;&nbsp;<br>&nbsp;</kbd></a>
+  <a href="https://github.com/danielradosa/dolphin/releases/latest/download/dolphin.dmg"><img src="assets/download-macos.svg" height="60" alt="Download for macOS"></a>
+  <a href="https://github.com/danielradosa/dolphin/releases/latest/download/dolphin.exe"><img src="assets/download-windows.svg" height="60" alt="Download for Windows"></a>
 </p>
 
 ## Install

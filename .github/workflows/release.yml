@@ -26,7 +26,8 @@ jobs:
       - name: Build dolphin.dmg
         run: |
           app=dmg/Dolphin.app/Contents
-          mkdir -p "$app/MacOS"
+          mkdir -p "$app/MacOS" "$app/Resources"
+          cp assets/Dolphin.icns "$app/Resources/"
           for arch in arm64 amd64; do
             CGO_ENABLED=1 GOARCH=$arch go build -trimpath -o "dolphin-$arch" .
           done
@@ -40,6 +41,7 @@ jobs:
             <key>CFBundleName</key><string>Dolphin</string>
             <key>CFBundleIdentifier</key><string>io.github.danielradosa.dolphin</string>
             <key>CFBundleExecutable</key><string>dolphin</string>
+            <key>CFBundleIconFile</key><string>Dolphin</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${GITHUB_REF_NAME#v}</string>
             <key>CFBundleVersion</key><string>${GITHUB_REF_NAME#v}</string>
