@@ -2,13 +2,14 @@
 
 # Dolphin
 
-A small web browser for macOS and Windows that you drive from the keyboard.
+A small web browser for macOS, Windows and Linux that you drive from the keyboard.
 
-It uses the web engine your computer already has (WebKit on macOS, WebView2 on Windows), blocks ads and trackers, and keeps its settings in one plain text file.
+It uses the web engine your computer already has (WebKit on macOS, WebView2 on Windows, WebKitGTK on Linux), blocks ads and trackers, and keeps its settings in one plain text file.
 
 <p>
   <a href="https://github.com/danielradosa/dolphin/releases/latest/download/dolphin.dmg"><img src="assets/download-macos.svg" height="60" alt="Download for macOS"></a>
   <a href="https://github.com/danielradosa/dolphin/releases/latest/download/dolphin.exe"><img src="assets/download-windows.svg" height="60" alt="Download for Windows"></a>
+  <a href="https://github.com/danielradosa/dolphin/releases/latest/download/dolphin-linux-x64.tar.gz"><img src="assets/download-linux.svg" height="60" alt="Download for Linux"></a>
 </p>
 
 ## Install
@@ -29,9 +30,27 @@ Needs 64-bit Windows 10 or 11.
 
 If Dolphin does not start on Windows 10, install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
+### Linux
+
+Needs GTK 4.12 and WebKitGTK 6.0, which Ubuntu 24.04, Debian 13, Fedora and Arch have. Install WebKitGTK first:
+
+| System | Command |
+|---|---|
+| Ubuntu, Debian | `sudo apt install libwebkitgtk-6.0-4` |
+| Fedora | `sudo dnf install webkitgtk6.0` |
+| Arch | `sudo pacman -S webkitgtk-6.0` |
+
+Then unpack Dolphin into your home folder:
+
+```sh
+tar -xzf dolphin-linux-x64.tar.gz -C ~/.local
+```
+
+It shows up in your app menu as Dolphin Browser. The command is `dolphin-browser`, because KDE's file manager is already called `dolphin`. For ARM computers, use [dolphin-linux-arm64.tar.gz](https://github.com/danielradosa/dolphin/releases/latest/download/dolphin-linux-arm64.tar.gz).
+
 ### From source
 
-Needs [Go](https://go.dev/dl/) 1.27.5 or later. On macOS, run `xcode-select --install` first.
+Needs [Go](https://go.dev/dl/) 1.27.5 or later. On macOS, run `xcode-select --install` first. On Linux, install the GTK 4 and WebKitGTK 6.0 development packages, on Ubuntu and Debian `libgtk-4-dev` and `libwebkitgtk-6.0-dev`.
 
 ```sh
 git clone https://github.com/danielradosa/dolphin.git
@@ -64,7 +83,7 @@ These work when you are not typing in a text field. Press `Esc` to leave a text 
 
 These work everywhere:
 
-| macOS | Windows | What it does |
+| macOS | Windows, Linux | What it does |
 |---|---|---|
 | `Cmd+L` | `Ctrl+L` | Address bar |
 | `Cmd+T` / `Cmd+W` | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
@@ -101,13 +120,13 @@ The settings page writes to a plain text file, which you can also edit yourself.
 
 | System | File |
 |---|---|
-| macOS | `~/.config/dolphin/config` |
+| macOS, Linux | `~/.config/dolphin/config` |
 | Windows | `%APPDATA%\dolphin\config` |
 
 The folder is made the first time Dolphin starts, and the file when you change your first setting. You can also make it yourself. Open it in any text editor, for example Neovim:
 
 ```sh
-nvim ~/.config/dolphin/config          # macOS
+nvim ~/.config/dolphin/config          # macOS, Linux
 nvim $env:APPDATA\dolphin\config       # Windows, in PowerShell
 ```
 

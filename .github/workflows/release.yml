@@ -8,7 +8,30 @@ permissions:
   contents: write
 
 jobs:
+  linux:
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, name: x64 }
+          - { runner: ubuntu-24.04-arm, name: arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+      - run: go test .
+      - run: linux/package.sh "$PWD/dolphin-linux-${{ matrix.name }}.tar.gz"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dolphin-linux-${{ matrix.name }}
+          path: dolphin-linux-${{ matrix.name }}.tar.gz
+
   release:
+    needs: linux
     runs-on: macos-latest
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -60,7 +83,11 @@ jobs:
           ln -s /Applications dmg/Applications
           hdiutil create -volname Dolphin -srcfolder dmg -format UDZO dolphin.dmg
 
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dolphin.dmg dolphin.exe --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dolphin.dmg dolphin.exe dolphin-linux-*.tar.gz --generate-notes

@@ -1177,7 +1177,7 @@ static void wipeSavedCookies(void) {
 
 @end
 
-void podCreate(const char *cookies, bool saveHistory) {
+void podCreate(const char *dataDir, const char *cookies, bool saveHistory) {
 	[NSApplication sharedApplication];
 	NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
 	pod = [MacPod new];

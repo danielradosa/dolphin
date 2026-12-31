@@ -1,12 +1,15 @@
+//go:build darwin || linux
+
 package main
 
 /*
-#cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework WebKit
+#cgo darwin CFLAGS: -fobjc-arc
+#cgo darwin LDFLAGS: -framework Cocoa -framework WebKit
+#cgo linux pkg-config: gtk4 webkitgtk-6.0
 #include <stdbool.h>
 #include <stdlib.h>
 
-void podCreate(const char *cookies, bool saveHistory);
+void podCreate(const char *dataDir, const char *cookies, bool saveHistory);
 void podSetKeys(const char *script);
 void podSetPageScript(const char *script);
 void podSetFilters(const char *dir, const char *id, const char *domains, const char *allowed);
@@ -40,11 +43,11 @@ import (
 
 const pagePrefix = "dolphin://"
 
-const sendToMac = `action => webkit.messageHandlers.dolphin.postMessage(action),
+const sendToWebKit = `action => webkit.messageHandlers.dolphin.postMessage(action),
   mode => webkit.messageHandlers.dolphin.postMessage("mode_" + mode),
   () => {}`
 
-type macPod struct {
+type webkitPod struct {
 	opts        PodOptions
 	whistles    Whistles
 	filtersDone func(ok bool)
@@ -52,16 +55,18 @@ type macPod struct {
 	queue       []func()
 }
 
-var activePod *macPod
+var activePod *webkitPod
 
 func NewPod(opts PodOptions, w Whistles) (Pod, error) {
-	activePod = &macPod{opts: opts, whistles: w}
-	withCString(opts.Cookies, func(cookies *C.char) {
-		C.podCreate(cookies, C.bool(opts.SaveHistory))
+	activePod = &webkitPod{opts: opts, whistles: w}
+	withCString(opts.DataDir, func(dir *C.char) {
+		withCString(opts.Cookies, func(cookies *C.char) {
+			C.podCreate(dir, cookies, C.bool(opts.SaveHistory))
+		})
 	})
 	activePod.setFilters(opts.BlockedDomains)
 	if opts.KeyScript != nil {
-		withCString(opts.KeyScript(sendToMac), func(script *C.char) { C.podSetKeys(script) })
+		withCString(opts.KeyScript(sendToWebKit), func(script *C.char) { C.podSetKeys(script) })
 	}
 	if opts.PageScript != "" {
 		withCString(opts.PageScript, func(script *C.char) { C.podSetPageScript(script) })
@@ -69,7 +74,7 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 	return activePod, nil
 }
 
-func (p *macPod) setFilters(blocked []string) {
+func (p *webkitPod) setFilters(blocked []string) {
 	domains := strings.Join(blocked, "\n")
 	allowed := strings.Join(p.opts.AllowAds, "\n")
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(domains+"\n\n"+allowed)))
@@ -82,20 +87,20 @@ func (p *macPod) setFilters(blocked []string) {
 	})
 }
 
-func (p *macPod) SetBlockedDomains(domains []string, done func(ok bool)) {
+func (p *webkitPod) SetBlockedDomains(domains []string, done func(ok bool)) {
 	p.filtersDone = done
 	p.setFilters(domains)
 	C.podApplyFilters()
 }
 
-func (p *macPod) Later(f func()) {
+func (p *webkitPod) Later(f func()) {
 	p.queueLock.Lock()
 	p.queue = append(p.queue, f)
 	p.queueLock.Unlock()
 	C.podWake()
 }
 
-func (p *macPod) runQueue() {
+func (p *webkitPod) runQueue() {
 	p.queueLock.Lock()
 	queue := p.queue
 	p.queue = nil
@@ -111,11 +116,11 @@ func withCString(s string, use func(*C.char)) {
 	use(c)
 }
 
-func (p *macPod) NewTab() int       { return int(C.podNewTab()) }
-func (p *macPod) SwitchTab(tab int) { C.podSwitchTab(C.int(tab)) }
-func (p *macPod) CloseTab(tab int)  { C.podCloseTab(C.int(tab)) }
+func (p *webkitPod) NewTab() int       { return int(C.podNewTab()) }
+func (p *webkitPod) SwitchTab(tab int) { C.podSwitchTab(C.int(tab)) }
+func (p *webkitPod) CloseTab(tab int)  { C.podCloseTab(C.int(tab)) }
 
-func (p *macPod) UpdateTabs(labels []TabLabel, active int) {
+func (p *webkitPod) UpdateTabs(labels []TabLabel, active int) {
 	lines := make([]string, len(labels))
 	for i, label := range labels {
 		lines[i] = fmt.Sprintf("%d %s", label.id, label.title)
@@ -123,7 +128,7 @@ func (p *macPod) UpdateTabs(labels []TabLabel, active int) {
 	withCString(strings.Join(lines, "\n"), func(c *C.char) { C.podUpdateTabs(c, C.int(active)) })
 }
 
-func (p *macPod) LoadURL(url string) {
+func (p *webkitPod) LoadURL(url string) {
 	loaded := false
 	withCString(url, func(c *C.char) { loaded = bool(C.podLoadURL(c)) })
 	if !loaded {
@@ -131,40 +136,40 @@ func (p *macPod) LoadURL(url string) {
 	}
 }
 
-func (p *macPod) Back()    { C.podBack() }
-func (p *macPod) Forward() { C.podForward() }
-func (p *macPod) Reload()  { C.podReload() }
+func (p *webkitPod) Back()    { C.podBack() }
+func (p *webkitPod) Forward() { C.podForward() }
+func (p *webkitPod) Reload()  { C.podReload() }
 
-func (p *macPod) Find(text string) {
+func (p *webkitPod) Find(text string) {
 	withCString(text, func(c *C.char) { C.podFind(c) })
 }
 
-func (p *macPod) FocusURLBar(start string) {
+func (p *webkitPod) FocusURLBar(start string) {
 	withCString(start, func(c *C.char) { C.podFocusURLBar(c) })
 }
 
-func (p *macPod) SetURLBar(text string) {
+func (p *webkitPod) SetURLBar(text string) {
 	if text == blankName {
 		text = "" // this bar is the text field itself, a name in it would mix with what is typed
 	}
 	withCString(text, func(c *C.char) { C.podSetURLBar(c) })
 }
 
-func (p *macPod) SetStatus(mode, side string) {
+func (p *webkitPod) SetStatus(mode, side string) {
 	withCString(mode, func(mode *C.char) {
 		withCString(side, func(side *C.char) { C.podSetStatus(mode, side) })
 	})
 }
 
-func (p *macPod) ShowMessage(text string, isError bool) {
+func (p *webkitPod) ShowMessage(text string, isError bool) {
 	withCString(text, func(c *C.char) { C.podShowMessage(c, C.bool(isError)) })
 }
 
-func (p *macPod) SetTitle(title string) {
+func (p *webkitPod) SetTitle(title string) {
 	withCString(title, func(c *C.char) { C.podSetTitle(c) })
 }
 
-func (p *macPod) Run() { C.podRun() }
+func (p *webkitPod) Run() { C.podRun() }
 
 //export podReady
 func podReady() {
