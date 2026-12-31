@@ -14,7 +14,7 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--update-filters" {
 		cove, tide, err := openConfig()
 		if err == nil {
-			err = UpdateFilters(cove.FiltersDir(), tide.Blocklists)
+			err = UpdateFilters(cove.FiltersDir(), tide)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "dolphin:", err)

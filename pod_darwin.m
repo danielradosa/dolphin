@@ -323,9 +323,14 @@ static void wipeSavedCookies(void) {
 	decidePolicyForNavigationAction:(WKNavigationAction *)action
 	                    preferences:(WKWebpagePreferences *)preferences
 	                decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decide {
-	if (@available(macOS 15.2, *)) {
-		if (podRequiresHTTPS(chars(action.request.URL.absoluteString))) {
+	NSURL *url = action.request.URL;
+	if (podRequiresHTTPS(chars(url.absoluteString))) {
+		if (@available(macOS 15.2, *)) {
 			preferences.preferredHTTPSNavigationPolicy = WKWebpagePreferencesUpgradeToHTTPSPolicyErrorOnFailure;
+		} else if (action.targetFrame.mainFrame && [url.scheme isEqualToString:@"http"]) {
+			decide(WKNavigationActionPolicyCancel, preferences);
+			[self showError:@"This address uses http. Reload to try it over https." at:url suggestHTTP:YES];
+			return;
 		}
 	}
 	decide(WKNavigationActionPolicyAllow, preferences);

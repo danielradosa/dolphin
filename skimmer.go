@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,13 +132,14 @@ func listFile(dir, list string) string {
 	return filepath.Join(dir, fmt.Sprintf("%x.txt", sum[:8]))
 }
 
-func UpdateFilters(dir string, lists []string) error {
+func UpdateFilters(dir string, tide Tide) error {
+	lists := tide.Blocklists
 	if len(lists) == 0 {
 		return errors.New("no lists to download, add lines like this to your config: blocklist https://example.com/hosts")
 	}
 	failed := 0
 	for _, list := range lists {
-		count, err := downloadList(dir, list)
+		count, err := downloadList(dir, list, tide)
 		if err != nil {
 			failed++
 			fmt.Fprintf(os.Stderr, "dolphin: %s: %v\n", list, err)
@@ -151,8 +153,31 @@ func UpdateFilters(dir string, lists []string) error {
 	return nil
 }
 
-func downloadList(dir, list string) (int, error) {
-	client := http.Client{Timeout: 2 * time.Minute}
+func checkListURL(u *url.URL, tide Tide) error {
+	if u.Scheme == "https" || tide.AllowsHTTP(strings.ToLower(u.Host)) {
+		return nil
+	}
+	return fmt.Errorf("%s is not https", u.Redacted())
+}
+
+func downloadList(dir, list string, tide Tide) (int, error) {
+	address, err := url.Parse(list)
+	if err != nil {
+		return 0, err
+	}
+	if err := checkListURL(address, tide); err != nil {
+		return 0, err
+	}
+
+	client := http.Client{
+		Timeout: 2 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			return checkListURL(req.URL, tide)
+		},
+	}
 	resp, err := client.Get(list)
 	if err != nil {
 		return 0, err
