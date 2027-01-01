@@ -155,7 +155,10 @@ func (p *winPod) areas() (strip, page, line winRect) {
 }
 
 func (p *winPod) lineParts(line winRect) (mode, address, side winRect) {
-	left := p.dpiScale(modeWidth)
+	left := int32(0)
+	if p.mode != "" {
+		left = p.dpiScale(modeWidth)
+	}
 	right := max(left, line.right-p.dpiScale(sideWidth))
 	gap := p.dpiScale(edgeGap)
 	mode = winRect{gap, line.top, left, line.bottom}
@@ -209,13 +212,22 @@ func (p *winPod) paintTabs(dc uintptr, strip winRect) {
 	drawText(dc, p.addressFont, p.colors.quiet, "+", plus, textCenter)
 }
 
+func (p *winPod) addressInset() int32 {
+	if p.mode == "" {
+		return p.dpiScale(edgeGap)
+	}
+	return p.dpiScale(edgeGap / 2)
+}
+
 func (p *winPod) paintLine(dc uintptr, line winRect) {
 	fill(dc, line, p.colors.bar)
 	mode, address, side := p.lineParts(line)
 
 	name := p.mode
 	if p.editing {
-		name = "Address"
+		if name != "" {
+			name = "Address"
+		}
 		fill(dc, address, p.colors.page)
 	}
 	drawText(dc, p.modeFont, p.colors.ink, name, mode, textEllipsis)
@@ -231,7 +243,7 @@ func (p *winPod) paintLine(dc uintptr, line winRect) {
 			color = p.colors.problem
 		}
 	}
-	address.left += p.dpiScale(edgeGap / 2)
+	address.left += p.addressInset()
 	drawText(dc, p.addressFont, color, words, address, textEllipsis)
 }
 

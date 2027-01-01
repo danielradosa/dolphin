@@ -35,6 +35,7 @@ type Dolphin struct {
 	skimmer    *Skimmer
 	blocked    int
 	updating   bool
+	letterKeys bool
 	pod        Pod
 	startURL   string
 	pages      string
@@ -80,7 +81,9 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		skimmer:  skimmer,
 		blocked:  len(domains),
 		startURL: startURL,
-		pages:    pagePrefix + strings.ToLower(rand.Text()) + "/",
+
+		letterKeys: tide.LetterKeys,
+		pages:      pagePrefix + strings.ToLower(rand.Text()) + "/",
 	}
 
 	opts := PodOptions{
@@ -423,7 +426,11 @@ func (d *Dolphin) showStatus() {
 	case len(d.tabs) > 1:
 		side = fmt.Sprintf("%d of %d", d.activeTab+1, len(d.tabs))
 	}
-	d.pod.SetStatus(modeNames[tab.mode], side)
+	mode := ""
+	if d.letterKeys {
+		mode = modeNames[tab.mode]
+	}
+	d.pod.SetStatus(mode, side)
 }
 
 func isBlank(url string) bool {

@@ -7,6 +7,8 @@ static const CGFloat lineHeight = 26;
 static const CGFloat modeWidth = 64;
 static const CGFloat sideWidth = 76;
 static const CGFloat edgeGap = 10;
+static const CGFloat addressInset = 4;
+static const CGFloat labelPadding = 2;
 static const CGFloat tabStripHeight = 28;
 static const CGFloat maxTabWidth = 220;
 static const CGFloat closeWidth = 24;
@@ -450,7 +452,7 @@ static void wipeSavedCookies(void) {
 	line.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
 	[content addSubview:line];
 
-	self.mode = @"Keys";
+	self.mode = @"";
 	self.modeLabel = [self labelWithFont:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]
 	                               color:inkColor()
 	                               frame:NSMakeRect(edgeGap - 2, 4, modeWidth - edgeGap, 16)];
@@ -463,13 +465,13 @@ static void wipeSavedCookies(void) {
 	self.sideLabel.autoresizingMask = NSViewMinXMargin;
 	[line addSubview:self.sideLabel];
 
-	NSRect box = NSMakeRect(modeWidth, 0, width - modeWidth - sideWidth, lineHeight);
+	NSRect box = NSMakeRect(0, 0, width - sideWidth, lineHeight);
 	self.addressBox = [[FillView alloc] initWithFrame:box];
 	self.addressBox.fill = barColor();
 	self.addressBox.autoresizingMask = NSViewWidthSizable;
 	[line addSubview:self.addressBox];
 
-	NSRect inner = NSMakeRect(4, 4, box.size.width - 8, 17);
+	NSRect inner = NSMakeRect(0, 4, box.size.width, 17);
 	self.message = [self labelWithFont:[NSFont systemFontOfSize:13] color:inkColor() frame:inner];
 	self.message.autoresizingMask = NSViewWidthSizable;
 	self.message.hidden = YES;
@@ -502,6 +504,20 @@ static void wipeSavedCookies(void) {
 		[pod updateLine];
 	};
 	[self.addressBox addSubview:self.urlBar];
+	[self layoutAddress];
+}
+
+- (void)layoutAddress {
+	BOOL alone = self.mode.length == 0;
+	CGFloat left = alone ? 0 : modeWidth, inset = alone ? edgeGap - labelPadding : addressInset;
+	CGFloat width = self.addressBox.superview.bounds.size.width - left - sideWidth;
+	self.addressBox.frame = NSMakeRect(left, 0, width, lineHeight);
+	for (NSView *view in @[ self.message, self.urlBar ]) {
+		NSRect frame = view.frame;
+		frame.origin.x = inset;
+		frame.size.width = width - 2 * inset;
+		view.frame = frame;
+	}
 }
 
 - (void)updateLine {
@@ -509,7 +525,7 @@ static void wipeSavedCookies(void) {
 	self.message.hidden = !showsMessage;
 	self.urlBar.hidden = showsMessage;
 	self.addressBox.fill = self.editing ? pageColor() : barColor();
-	self.modeLabel.stringValue = self.editing ? @"Address" : self.mode;
+	self.modeLabel.stringValue = self.editing && self.mode.length > 0 ? @"Address" : self.mode;
 }
 
 - (void)showMessage:(NSString *)words isError:(BOOL)isError {
@@ -1273,7 +1289,11 @@ void podFocusURLBar(const char *start) {
 }
 
 void podSetStatus(const char *mode, const char *side) {
+	BOOL wasAlone = pod.mode.length == 0;
 	pod.mode = text(mode);
+	if (wasAlone != (pod.mode.length == 0)) {
+		[pod layoutAddress];
+	}
 	pod.sideLabel.stringValue = text(side);
 	[pod updateLine];
 }

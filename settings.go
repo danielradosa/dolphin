@@ -10,10 +10,10 @@ import (
 )
 
 var (
-	valueSettings = []string{"homepage", "default_search", "save_history", "https_only", "adblock", "cookies"}
+	valueSettings = []string{"homepage", "default_search", "save_history", "https_only", "adblock", "cookies", "letter_keys"}
 	lineSettings  = []string{"search", "allow_ads", "allow_http", "blocklist", "bind"}
 	needsAddress  = []string{"default_search", "search", "blocklist"}
-	needsRestart  = []string{"save_history", "adblock", "cookies", "allow_ads", "blocklist", "bind"}
+	needsRestart  = []string{"save_history", "adblock", "cookies", "allow_ads", "blocklist", "letter_keys", "bind"}
 )
 
 type settingOption struct{ Value, Label string }
@@ -62,7 +62,9 @@ func (t Tide) settings() []setting {
 		{Name: "save_history", Label: "Keep visited pages", Value: answer[t.SaveHistory], Options: yesNo},
 		{Name: "cookies", Label: "Keep cookies", Hint: "They keep you signed in", Value: t.Cookies,
 			Options: []settingOption{{"persistent", "Yes"}, {"session", "Until closed"}, {"none", "No"}}},
-		{Name: "bind", Label: "Keys", Hint: "A key and an action on each line: " + strings.Join(append(slices.Clone(bindable), "none"), ", "),
+		{Name: "letter_keys", Label: "Single-letter keys", Hint: "Control Dolphin with j, k, f and others. Turn this off for games and sites with their own shortcuts",
+			Value: answer[t.LetterKeys], Options: yesNo},
+		{Name: "bind", Label: "Change the letters", Hint: "A key and an action on each line: " + strings.Join(append(slices.Clone(bindable), "none"), ", "),
 			Value: strings.Join(t.ownBinds(), "\n"), Empty: "J next_tab", Lines: true},
 	}
 }

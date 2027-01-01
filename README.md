@@ -2,7 +2,7 @@
 
 # Dolphin
 
-A small web browser for macOS, Windows and Linux that you drive from the keyboard.
+A small web browser for macOS, Windows and Linux that shows the page and almost nothing else.
 
 It uses the web engine your computer already has (WebKit on macOS, WebView2 on Windows, WebKitGTK on Linux), blocks ads and trackers, and keeps its settings in one plain text file.
 
@@ -64,11 +64,28 @@ On Windows, use `go build -ldflags "-H=windowsgui"` to start it without a consol
 
 There is nothing to set up. Dolphin downloads its block list the first time it starts and gets a new one every week. Ads in YouTube videos are blocked too.
 
-To get a new list right away, press `o` to open the address bar, type `:filters` and press Enter.
+To get a new list right away, type `:filters` in the address bar and press Enter.
 
-## Keys
+## Shortcuts
 
-These work when you are not typing in a text field. Press `Esc` to leave a text field.
+| macOS | Windows, Linux | What it does |
+|---|---|---|
+| `Cmd+L` | `Ctrl+L` | Address bar |
+| `Cmd+T` / `Cmd+W` | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
+| `Cmd+Shift+T` | `Ctrl+Shift+T` | Reopen the last closed tab |
+| `Cmd+1` to `Cmd+8` | `Ctrl+1` to `Ctrl+8` | Go to that tab |
+| `Cmd+9` | `Ctrl+9` | Go to the last tab |
+| `Ctrl+Tab` | `Ctrl+Tab` | Next tab, add `Shift` for the previous one |
+| `Cmd+R` | `Ctrl+R` | Reload |
+| `Cmd+[` / `Cmd+]` | `Alt+Left` / `Alt+Right` | Back / forward |
+| `Cmd+F` | `Ctrl+F` | Find on the page |
+| `Cmd+G` | `F3` | Next match |
+| `Fn+Ctrl+F` | | Fill the screen with the window |
+| `Fn+Ctrl+C` | | Center the window |
+
+### Single-letter keys
+
+Dolphin can also be controlled with single letters, as in Vim. This is off at first, because games and sites with their own shortcuts need those letters. Turn on "Single-letter keys" in `dolphin:settings` and restart Dolphin.
 
 | Key | What it does |
 |---|---|
@@ -81,20 +98,7 @@ These work when you are not typing in a text field. Press `Esc` to leave a text 
 | `t` / `x` | New tab / close tab |
 | `H` / `L` | Back / forward |
 
-These work everywhere:
-
-| macOS | Windows, Linux | What it does |
-|---|---|---|
-| `Cmd+L` | `Ctrl+L` | Address bar |
-| `Cmd+T` / `Cmd+W` | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
-| `Cmd+Shift+T` | `Ctrl+Shift+T` | Reopen the last closed tab |
-| `Cmd+1` to `Cmd+8` | `Ctrl+1` to `Ctrl+8` | Go to that tab |
-| `Cmd+9` | `Ctrl+9` | Go to the last tab |
-| `Ctrl+Tab` | `Ctrl+Tab` | Next tab, add `Shift` for the previous one |
-| `Cmd+R` | `Ctrl+R` | Reload |
-| `Cmd+F` | `Ctrl+F` | Find on the page |
-| `Fn+Ctrl+F` | | Fill the screen with the window |
-| `Fn+Ctrl+C` | | Center the window |
+They work when you are not typing in a text field. Press `Esc` to leave a text field.
 
 ## Address bar
 
@@ -163,6 +167,10 @@ adblock = yes
 # Default: persistent
 cookies = persistent
 
+# Control Dolphin with single letters, as in Vim: yes or no.
+# Default: no
+letter_keys = no
+
 # The lines below have no "=" and can be used as many times as you like.
 
 # Block lists to use instead of the built-in one, which is HaGeZi Pro++.
@@ -179,7 +187,7 @@ cookies = persistent
 # search w https://en.wikipedia.org/w/index.php?search=
 # search yt https://www.youtube.com/results?search_query=
 
-# Set a key: bind <key> <action>. Capital letters are separate keys.
+# Change a letter, when letter_keys is on: bind <key> <action>. Capital letters are separate keys.
 # Actions: scroll_down, scroll_up, hints, hints_new_tab, focus_url, find,
 # find_next, new_tab, close_tab, reopen_tab, next_tab, previous_tab,
 # back, forward, reload, none

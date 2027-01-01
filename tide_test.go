@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +50,23 @@ func TestEmptySettingsKeepDefaults(t *testing.T) {
 	tide, warnings := loadConfig(t, "homepage =\ndefault_search =\nsave_history =\nhttps_only =\nadblock =\ncookies =\n")
 	if warnings != "" || !reflect.DeepEqual(tide, DefaultTide()) {
 		t.Errorf("warnings %q, settings %+v", warnings, tide)
+	}
+}
+
+func TestLetterKeysAreOffUntilAskedFor(t *testing.T) {
+	for config, want := range map[string]bool{
+		"":                                   false,
+		"bind r reload\n":                    false,
+		"letter_keys = yes\n":                true,
+		"letter_keys = yes\nbind r reload\n": true,
+	} {
+		tide, warnings := loadConfig(t, config)
+		script := tide.KeyScript("a => {}, m => {}, () => {}")
+		if warnings != "" || strings.Contains(script, `"keydown"`) != want {
+			t.Errorf("%q: keys on = %v, want %v, warnings %q", config, !want, want, warnings)
+		}
+		if !strings.Contains(script, "about:blank") {
+			t.Errorf("%q: the blank page has no colours", config)
+		}
 	}
 }

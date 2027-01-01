@@ -2,7 +2,7 @@
 Type=Application
 Name=Dolphin Browser
 GenericName=Web Browser
-Comment=A small web browser you drive from the keyboard
+Comment=A small web browser that shows the page and almost nothing else
 Exec=dolphin-browser %u
 Icon=io.github.danielradosa.dolphin
 Terminal=false

@@ -132,7 +132,8 @@ static void useColors(void) {
 		".dolphin-address entry { background: none; border: none; box-shadow: none; outline: none; border-radius: 0;"
 		" min-height: 0; padding: 0 6px; font-size: 13px; color: %3$s; }"
 		".dolphin-message { padding: 0 6px; font-size: 13px; color: %3$s; }"
-		".dolphin-message.error { color: %5$s; }",
+		".dolphin-message.error { color: %5$s; }"
+		".dolphin-address.alone entry, .dolphin-address.alone .dolphin-message { padding-left: 10px; }",
 		bar, page, ink, quiet, error);
 	gtk_css_provider_load_from_string(pod.css, css);
 	g_free(css);
@@ -196,7 +197,9 @@ static void updateLine(void) {
 	gboolean showsMessage = !pod.editing && *gtk_label_get_text(GTK_LABEL(pod.message));
 	gtk_stack_set_visible_child(GTK_STACK(pod.address), showsMessage ? pod.message : pod.entry);
 	setClass(pod.address, "editing", pod.editing);
-	gtk_label_set_text(GTK_LABEL(pod.modeLabel), pod.editing ? "Address" : chars(pod.mode));
+	setClass(pod.address, "alone", !*pod.mode);
+	gtk_widget_set_visible(pod.modeLabel, *pod.mode);
+	gtk_label_set_text(GTK_LABEL(pod.modeLabel), pod.editing ? "Address" : pod.mode);
 }
 
 static void clearMessage(void) {
@@ -298,8 +301,8 @@ static const char *actionFor(guint key, guint keycode, GdkModifierType held) {
 	if (held == GDK_ALT_MASK) {
 		return key == GDK_KEY_Left ? "back" : key == GDK_KEY_Right ? "forward" : NULL;
 	}
-	if (held == 0 && key == GDK_KEY_F5) {
-		return "reload";
+	if (held == 0 && (key == GDK_KEY_F5 || key == GDK_KEY_F3)) {
+		return key == GDK_KEY_F5 ? "reload" : "find_next";
 	}
 	if (held != GDK_CONTROL_MASK) {
 		return NULL;
@@ -433,7 +436,7 @@ static void buildLine(void) {
 	gtk_widget_add_css_class(pod.line, "dolphin-bar");
 	gtk_widget_add_css_class(pod.line, "dolphin-line");
 
-	pod.modeLabel = gtk_label_new("Keys");
+	pod.modeLabel = gtk_label_new("");
 	gtk_label_set_xalign(GTK_LABEL(pod.modeLabel), 0);
 	gtk_widget_add_css_class(pod.modeLabel, "dolphin-mode");
 
@@ -1087,7 +1090,7 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory) {
 	pod.loop = g_main_loop_new(NULL, FALSE);
 	pod.tabs = g_hash_table_new(NULL, NULL);
 	pod.filters = g_ptr_array_new_with_free_func((GDestroyNotify)webkit_user_content_filter_unref);
-	pod.mode = g_strdup("Keys");
+	pod.mode = g_strdup("");
 
 	pod.css = gtk_css_provider_new();
 	gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(pod.css),

@@ -248,7 +248,6 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		opts:     opts,
 		whistles: w,
 		tabs:     make(map[int]*winTab),
-		mode:     "Keys",
 	}
 	p.createURLEdit(hInstance)
 	activePod = p
@@ -294,7 +293,7 @@ func (p *winPod) layout() {
 		return
 	}
 	_, address, _ := p.lineParts(line)
-	inset := p.dpiScale(edgeGap / 2)
+	inset := p.addressInset()
 	height := p.dpiScale(18)
 	top := line.top + (line.bottom-line.top-height)/2
 	width := max(1, address.right-address.left-2*inset)
@@ -821,7 +820,11 @@ func (p *winPod) UpdateTabs(labels []TabLabel, active int) {
 
 func (p *winPod) SetStatus(mode, side string) {
 	if mode != p.mode || side != p.side {
+		moved := (mode == "") != (p.mode == "")
 		p.mode, p.side = mode, side
+		if moved {
+			p.layout()
+		}
 		p.repaintLine()
 	}
 }

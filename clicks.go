@@ -64,12 +64,23 @@ func (t Tide) ownBinds() []string {
 }
 
 func (t Tide) KeyScript(send string) string {
+	if !t.LetterKeys {
+		return blankScript
+	}
 	keys, err := json.Marshal(t.Binds)
 	if err != nil {
 		return ""
 	}
-	return strings.NewReplacer("SEND", send, "KEYS", string(keys)).Replace(keyScript)
+	return strings.NewReplacer("SEND", send, "KEYS", string(keys)).Replace(keyScript) + blankScript
 }
+
+const blankScript = `"use strict";
+if (location.href === "about:blank" && window === top && !opener) {
+  addEventListener("DOMContentLoaded", () => {
+    document.documentElement.style.cssText = "color-scheme:light dark;background:light-dark(#ffffff,#1c1c1c)";
+  });
+}
+`
 
 const keyScript = `"use strict";
 ((send, report, expose) => {
@@ -253,11 +264,5 @@ const keyScript = `"use strict";
   addEventListener("focus", reportMode, true);
   addEventListener("blur", reportMode, true);
   expose(currentMode);
-
-  if (location.href === "about:blank" && window === top && !opener) {
-    addEventListener("DOMContentLoaded", () => {
-      document.documentElement.style.cssText = "color-scheme:light dark;background:light-dark(#ffffff,#1c1c1c)";
-    });
-  }
 })(SEND);
 `
