@@ -25,6 +25,7 @@ enum {
 	portalTimeout = 500,
 	portalPrefersDark = 1,
 	wipeTimeout = 2000,
+	refusedDownload = -1,
 };
 
 typedef struct {
@@ -1053,11 +1054,18 @@ static void reportFilters(gboolean ok) {
 }
 
 static gboolean placeDownload(WebKitDownload *download, const char *name, gpointer data) {
+	const char *url = chars(webkit_uri_request_get_uri(webkit_download_get_request(download)));
+	WebKitURIResponse *response = webkit_download_get_response(download);
+	if (mustUpgrade(url) || (response && mustUpgrade(chars(webkit_uri_response_get_uri(response))))) {
+		g_object_set_data(G_OBJECT(download), "number", GINT_TO_POINTER(refusedDownload));
+		podShowMessage("Not downloaded, because the site only offers this file over http", true);
+		webkit_download_cancel(download);
+		return TRUE;
+	}
 	const char *known = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
 	char *folder = known ? g_strdup(known) : g_build_filename(g_get_home_dir(), "Downloads", NULL);
 	char *path;
-	int number = podStartDownload(chars(webkit_uri_request_get_uri(webkit_download_get_request(download))), chars(name),
-	                              folder, &path);
+	int number = podStartDownload(chars(url), chars(name), folder, &path);
 	g_free(folder);
 	g_object_set_data(G_OBJECT(download), "number", GINT_TO_POINTER(number));
 	g_hash_table_insert(pod.downloads, GINT_TO_POINTER(number), g_object_ref(download));

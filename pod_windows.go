@@ -769,14 +769,21 @@ func (p *winPod) startDownload(args *comObject) {
 		return
 	}
 	self := uintptr(unsafe.Pointer(args))
+	args.vtbl[startingPutHandled].Call(self, 1)
+	url := operation.text(downloadGetURL)
+	if p.needsUpgrade(url) {
+		args.vtbl[startingPutCancel].Call(self, 1)
+		operation.release()
+		p.ShowMessage("Not downloaded, because the site only offers this file over http", true)
+		return
+	}
 	given := args.text(startingGetPath)
-	id, path := p.whistles.OnDownload(operation.text(downloadGetURL), filepath.Base(given), filepath.Dir(given))
+	id, path := p.whistles.OnDownload(url, filepath.Base(given), filepath.Dir(given))
 	if path != given {
 		if wanted, err := windows.UTF16PtrFromString(path); err == nil {
 			args.vtbl[startingPutPath].Call(self, uintptr(unsafe.Pointer(wanted)))
 		}
 	}
-	args.vtbl[startingPutHandled].Call(self, 1)
 
 	download := &winDownload{operation: operation}
 	download.changed = &comHandler{vtbl: &comHandlerVtbl, invoke: func(uintptr, *comObject) { p.checkDownload(id) }}
@@ -835,7 +842,12 @@ func (p *winPod) OpenFile(path string) {
 }
 
 func (p *winPod) ShowFile(path string) {
-	p.launch("explorer.exe", `/select,"`+path+`"`)
+	folder, err := windows.GetWindowsDirectory()
+	if err != nil {
+		p.ShowMessage("Windows could not open it", true)
+		return
+	}
+	p.launch(filepath.Join(folder, "explorer.exe"), `/select,"`+path+`"`)
 }
 
 func (p *winPod) launch(program, arguments string) {

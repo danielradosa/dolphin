@@ -43,6 +43,7 @@ const (
 	newWindowGetDeferral     = 9
 
 	startingGetDownload = 3
+	startingPutCancel   = 5
 	startingGetPath     = 6
 	startingPutPath     = 7
 	startingPutHandled  = 9
