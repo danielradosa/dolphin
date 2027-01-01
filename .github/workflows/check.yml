@@ -27,7 +27,7 @@ jobs:
           fi
       - run: go vet .
       - run: go test .
-      - run: go build -o dolphin .
+      - run: mac/package.sh 0.0.0 dolphin.dmg
       - run: GOOS=windows GOARCH=amd64 go build -o dolphin.exe .
 
   linux:

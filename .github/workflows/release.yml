@@ -35,6 +35,7 @@ jobs:
     runs-on: macos-latest
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
+      SIGNED: ${{ secrets.MAC_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -46,42 +47,25 @@ jobs:
       - name: Build dolphin.exe
         run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags -H=windowsgui -o dolphin.exe .
 
-      - name: Build dolphin.dmg
+      - name: Load the Apple certificate
+        if: env.SIGNED == 'true'
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
         run: |
-          app=dmg/Dolphin.app/Contents
-          mkdir -p "$app/MacOS" "$app/Resources"
-          cp assets/Dolphin.icns "$app/Resources/"
-          for arch in arm64 amd64; do
-            CGO_ENABLED=1 GOARCH=$arch go build -trimpath -o "dolphin-$arch" .
-          done
-          lipo -create -output "$app/MacOS/dolphin" dolphin-arm64 dolphin-amd64
+          mac/use-certificate.sh
+          echo "SIGN_IDENTITY=Developer ID Application" >> "$GITHUB_ENV"
 
-          cat > "$app/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key><string>Dolphin</string>
-            <key>CFBundleIdentifier</key><string>io.github.danielradosa.dolphin</string>
-            <key>CFBundleExecutable</key><string>dolphin</string>
-            <key>CFBundleIconFile</key><string>Dolphin</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>${GITHUB_REF_NAME#v}</string>
-            <key>CFBundleVersion</key><string>${GITHUB_REF_NAME#v}</string>
-            <key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>
-            <key>NSHighResolutionCapable</key><true/>
-            <key>NSCameraUsageDescription</key><string>A website wants to use the camera.</string>
-            <key>NSMicrophoneUsageDescription</key><string>A website wants to use the microphone.</string>
-            <key>NSAppTransportSecurity</key>
-            <dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
-          </dict>
-          </plist>
-          EOF
-          plutil -lint "$app/Info.plist"
+      - name: Build dolphin.dmg
+        run: mac/package.sh "${GITHUB_REF_NAME#v}" dolphin.dmg
 
-          codesign --force --sign - dmg/Dolphin.app
-          ln -s /Applications dmg/Applications
-          hdiutil create -volname Dolphin -srcfolder dmg -format UDZO dolphin.dmg
+      - name: Let Apple check dolphin.dmg
+        if: env.SIGNED == 'true'
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: mac/notarize.sh dolphin.dmg
 
       - uses: actions/download-artifact@v8
         with:
