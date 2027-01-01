@@ -27,6 +27,7 @@ type Pod interface {
 
 type PodOptions struct {
 	DataDir        string
+	WindowState    string
 	SaveHistory    bool
 	Cookies        string
 	FiltersDir     string
@@ -56,4 +57,5 @@ type Whistles struct {
 	OnLoadingChange func(tab int, loading bool)
 	OnAction        func(name string)
 	OnSetting       func(query string)
+	OnWindowState   func(state string)
 }

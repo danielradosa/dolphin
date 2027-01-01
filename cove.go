@@ -52,6 +52,8 @@ func (c Cove) ConfigFile() string    { return filepath.Join(c.Config, "config") 
 func (c Cove) BookmarksFile() string { return filepath.Join(c.Config, "bookmarks") }
 func (c Cove) EngineDataDir() string { return filepath.Join(c.Data, "engine") }
 
+func (c Cove) SessionFile() string { return filepath.Join(c.Data, "session.json") }
+
 func (c Cove) FiltersDir() string { return filepath.Join(c.Cache, "filters") }
 
 func (c Cove) EnsureDirs() error {

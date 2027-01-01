@@ -116,7 +116,7 @@ They work when you are not typing in a text field. Press `Esc` to leave a text f
 
 ## Settings
 
-Type `dolphin:settings` in the address bar. Changes are saved right away, and the page tells you when one needs a restart.
+Type `dolphin:settings` in the address bar. Changes are saved right away, and the page tells you when one needs a restart. Dolphin remembers the size and place of its window by itself.
 
 ## Config file
 
@@ -144,6 +144,10 @@ This has every setting. Copy it and change what you like. An empty value keeps t
 # Page to open at start.
 # Default: dolphin:blank, the start page with your bookmarks
 homepage =
+
+# Open the tabs from last time instead of the start page: yes or no.
+# Default: no
+restore_tabs = no
 
 # Where to search. Your words are added at the end.
 # Default: none, so searching is off until you set it

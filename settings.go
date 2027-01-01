@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	valueSettings = []string{"homepage", "default_search", "save_history", "https_only", "adblock", "cookies", "letter_keys"}
+	valueSettings = []string{"homepage", "default_search", "save_history", "https_only", "adblock", "cookies", "letter_keys", "restore_tabs"}
 	lineSettings  = []string{"search", "allow_ads", "allow_http", "blocklist", "bind"}
 	needsAddress  = []string{"default_search", "search", "blocklist"}
 	needsRestart  = []string{"save_history", "adblock", "cookies", "allow_ads", "blocklist", "letter_keys", "bind"}
@@ -47,6 +47,8 @@ func (t Tide) settings() []setting {
 
 	return []setting{
 		{Name: "homepage", Label: "Start page", Hint: "Opens when Dolphin starts", Value: homepage, Empty: blankName},
+		{Name: "restore_tabs", Label: "Open the last tabs again", Hint: "When Dolphin starts, instead of the start page",
+			Value: answer[t.RestoreTabs], Options: yesNo},
 		{Name: "default_search", Label: "Search with", Hint: "Your words are added at the end of this address",
 			Value: t.DefaultSearch, Empty: "https://duckduckgo.com/?q="},
 		{Name: "search", Label: "Search one site", Hint: "A short name and an address on each line, then type \"w dolphins\"",
@@ -91,6 +93,7 @@ func (d *Dolphin) handleSetting(query string) {
 		return
 	}
 	d.tide, d.skimmer.tide = tide, tide
+	d.rememberTabs()
 	if slices.Contains(needsRestart, form.Get("name")) {
 		d.pod.ShowMessage("Saved. Restart Dolphin to use it", false)
 		return

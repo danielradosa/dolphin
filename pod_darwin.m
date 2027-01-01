@@ -849,6 +849,9 @@ static void wipeSavedCookies(void) {
 }
 
 - (void)applicationWillTerminate:(NSNotification *)note {
+	if (!(self.window.styleMask & NSWindowStyleMaskFullScreen)) {
+		podWindowState(chars(self.window.stringWithSavedFrame));
+	}
 	if (!self.saveHistory) {
 		wipeVisitedSites();
 	}
@@ -1197,7 +1200,7 @@ static void wipeSavedCookies(void) {
 
 @end
 
-void podCreate(const char *dataDir, const char *cookies, bool saveHistory) {
+void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const char *windowState) {
 	[NSApplication sharedApplication];
 	NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
 	pod = [MacPod new];
@@ -1212,6 +1215,9 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory) {
 	}
 	[pod buildMenu];
 	[pod buildWindow];
+	if (*windowState) {
+		[pod.window setFrameFromString:text(windowState)];
+	}
 	[pod watchInput];
 }
 

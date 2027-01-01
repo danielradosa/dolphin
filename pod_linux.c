@@ -1,6 +1,7 @@
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include <webkit/webkit.h>
 #include "_cgo_export.h"
@@ -426,6 +427,11 @@ static void layoutStrip(GtkWidget *strip, int width, int height, int baseline) {
 static gboolean windowClosed(GtkWindow *window, gpointer data) {
 	pod.ready = FALSE;
 	pod.closing = TRUE;
+	int width, height;
+	gtk_window_get_default_size(window, &width, &height);
+	char *state = g_strdup_printf("%d %d %d", width, height, gtk_window_is_maximized(window));
+	podWindowState(state);
+	g_free(state);
 	gtk_widget_set_visible(pod.window, FALSE);
 	g_main_loop_quit(pod.loop);
 	return TRUE;
@@ -1093,7 +1099,7 @@ static void wipeVisitedSites(WebKitNetworkSession *session) {
 	g_main_loop_unref(wait);
 }
 
-void podCreate(const char *dataDir, const char *cookies, bool saveHistory) {
+void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const char *windowState) {
 	g_set_prgname(APP_ID);
 	g_set_application_name("Dolphin");
 	gtk_init();
@@ -1120,6 +1126,13 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory) {
 	pod.settings = webkit_settings_new();
 	webkit_settings_set_enable_back_forward_navigation_gestures(pod.settings, TRUE);
 	buildWindow();
+	int width, height, maximized;
+	if (sscanf(windowState, "%d %d %d", &width, &height, &maximized) == 3) {
+		gtk_window_set_default_size(GTK_WINDOW(pod.window), width, height);
+		if (maximized) {
+			gtk_window_maximize(GTK_WINDOW(pod.window));
+		}
+	}
 }
 
 void podSetKeys(const char *script) {

@@ -9,7 +9,7 @@ package main
 #include <stdbool.h>
 #include <stdlib.h>
 
-void podCreate(const char *dataDir, const char *cookies, bool saveHistory);
+void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const char *windowState);
 void podSetKeys(const char *script);
 void podSetPageScript(const char *script);
 void podSetFilters(const char *dir, const char *id, const char *domains, const char *allowed);
@@ -61,7 +61,7 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 	activePod = &webkitPod{opts: opts, whistles: w}
 	withCString(opts.DataDir, func(dir *C.char) {
 		withCString(opts.Cookies, func(cookies *C.char) {
-			C.podCreate(dir, cookies, C.bool(opts.SaveHistory))
+			withCString(opts.WindowState, func(state *C.char) { C.podCreate(dir, cookies, C.bool(opts.SaveHistory), state) })
 		})
 	})
 	activePod.setFilters(opts.BlockedDomains)
@@ -203,6 +203,11 @@ func podProblemPage(kind, url, detail *C.char, status C.int, needsHTTP C.bool) *
 		status:    int(status),
 		needsHTTP: bool(needsHTTP),
 	}))
+}
+
+//export podWindowState
+func podWindowState(state *C.char) {
+	activePod.whistles.OnWindowState(C.GoString(state))
 }
 
 //export podTakeSetting

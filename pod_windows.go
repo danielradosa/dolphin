@@ -51,6 +51,8 @@ var (
 	loadCursorW                   = user32.NewProc("LoadCursorW")
 	loadImageW                    = user32.NewProc("LoadImageW")
 	getSystemMetrics              = user32.NewProc("GetSystemMetrics")
+	getWindowPlacement            = user32.NewProc("GetWindowPlacement")
+	setWindowPlacement            = user32.NewProc("SetWindowPlacement")
 	getDpiForWindow               = user32.NewProc("GetDpiForWindow")
 	setProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
 )
@@ -61,15 +63,17 @@ const (
 	wsChild            = 0x40000000
 	esAutoHScroll      = 0x0080
 
-	cwUseDefault   = 0x80000000
-	swHide         = 0
-	swShow         = 5
-	idcArrow       = 32512
-	iconResource   = 1
-	imageIcon      = 1
-	sharedImage    = 0x8000
-	iconWidth      = 11
-	smallIconWidth = 49
+	cwUseDefault       = 0x80000000
+	swHide             = 0
+	swShow             = 5
+	swMaximize         = 3
+	restoreToMaximized = 2
+	idcArrow           = 32512
+	iconResource       = 1
+	imageIcon          = 1
+	sharedImage        = 0x8000
+	iconWidth          = 11
+	smallIconWidth     = 49
 
 	wmDestroy       = 0x0002
 	wmMove          = 0x0003
@@ -144,6 +148,13 @@ type wndClassExW struct {
 	hIconSm       uintptr
 }
 
+type windowPlacement struct {
+	length, flags, showCmd uint32
+	minPosition            [2]int32
+	maxPosition            [2]int32
+	normal                 winRect
+}
+
 type winRect struct {
 	left, top, right, bottom int32
 }
@@ -163,6 +174,7 @@ type winMsg struct {
 }
 
 type winPod struct {
+	firstShow   uintptr
 	hwnd        uintptr
 	urlEdit     uintptr
 	smallFont   uintptr
@@ -244,15 +256,45 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 	}
 
 	p := &winPod{
-		hwnd:     hwnd,
-		opts:     opts,
-		whistles: w,
-		tabs:     make(map[int]*winTab),
+		firstShow: swShow,
+		hwnd:      hwnd,
+		opts:      opts,
+		whistles:  w,
+		tabs:      make(map[int]*winTab),
 	}
 	p.createURLEdit(hInstance)
+	p.restoreWindow()
 	activePod = p
 	p.applyTheme()
 	return p, nil
+}
+
+func (p *winPod) windowState() string {
+	place := windowPlacement{}
+	place.length = uint32(unsafe.Sizeof(place))
+	if ok, _, _ := getWindowPlacement.Call(p.hwnd, uintptr(unsafe.Pointer(&place))); ok == 0 {
+		return p.opts.WindowState
+	}
+	maximized := 0
+	if place.showCmd == swMaximize || place.flags&restoreToMaximized != 0 {
+		maximized = 1
+	}
+	area := place.normal
+	return fmt.Sprintf("%d %d %d %d %d", area.left, area.top, area.right, area.bottom, maximized)
+}
+
+func (p *winPod) restoreWindow() {
+	place := windowPlacement{showCmd: swHide}
+	place.length = uint32(unsafe.Sizeof(place))
+	area, maximized := &place.normal, 0
+	count, _ := fmt.Sscanf(p.opts.WindowState, "%d %d %d %d %d", &area.left, &area.top, &area.right, &area.bottom, &maximized)
+	if count != 5 || area.right <= area.left || area.bottom <= area.top {
+		return
+	}
+	setWindowPlacement.Call(p.hwnd, uintptr(unsafe.Pointer(&place)))
+	if maximized != 0 {
+		p.firstShow = swMaximize
+	}
 }
 
 func loadIcon(hInstance, metric uintptr) uintptr {
@@ -402,6 +444,7 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmDestroy:
 		if activePod != nil {
+			activePod.whistles.OnWindowState(activePod.windowState())
 			activePod.closed = true
 			if activePod.active != nil && activePod.opts.Cookies != "persistent" {
 				activePod.active.clearCookies()
@@ -1018,7 +1061,7 @@ func (p *winPod) SetTitle(title string) {
 }
 
 func (p *winPod) Run() {
-	showWindow.Call(p.hwnd, swShow)
+	showWindow.Call(p.hwnd, p.firstShow)
 	updateWindow.Call(p.hwnd)
 	p.layout()
 
