@@ -35,7 +35,6 @@ jobs:
     runs-on: macos-latest
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
-      SIGNED: ${{ secrets.MAC_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -47,25 +46,8 @@ jobs:
       - name: Build dolphin.exe
         run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags -H=windowsgui -o dolphin.exe .
 
-      - name: Load the Apple certificate
-        if: env.SIGNED == 'true'
-        env:
-          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
-          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-        run: |
-          mac/use-certificate.sh
-          echo "SIGN_IDENTITY=Developer ID Application" >> "$GITHUB_ENV"
-
       - name: Build dolphin.dmg
         run: mac/package.sh "${GITHUB_REF_NAME#v}" dolphin.dmg
-
-      - name: Let Apple check dolphin.dmg
-        if: env.SIGNED == 'true'
-        env:
-          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
-          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
-        run: mac/notarize.sh dolphin.dmg
 
       - uses: actions/download-artifact@v8
         with:

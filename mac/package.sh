@@ -3,7 +3,6 @@ set -euo pipefail
 
 version="$1"
 archive="$2"
-identity="${SIGN_IDENTITY:--}"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
 
 work=$(mktemp -d)
@@ -40,16 +39,8 @@ cat > "$app/Contents/Info.plist" <<EOF
 EOF
 plutil -lint "$app/Contents/Info.plist"
 
-timestamp=--timestamp
-if [ "$identity" = - ]; then
-  timestamp=--timestamp=none
-fi
-codesign --force --options runtime --entitlements mac/entitlements.plist "$timestamp" --sign "$identity" "$app"
-codesign --verify --strict --verbose=2 "$app"
+codesign --force --sign - "$app"
 
 ln -s /Applications "$work/dmg/Applications"
 rm -f "$archive"
 hdiutil create -quiet -volname Dolphin -srcfolder "$work/dmg" -format UDZO "$archive"
-if [ "$identity" != - ]; then
-  codesign "$timestamp" --sign "$identity" "$archive"
-fi
