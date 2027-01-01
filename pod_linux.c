@@ -814,6 +814,15 @@ static void findFailed(WebKitFindController *finder, gpointer data) {
 	}
 }
 
+static gboolean permissionRequested(WebKitWebView *web, WebKitPermissionRequest *request, gpointer data) {
+	if (!WEBKIT_IS_POINTER_LOCK_PERMISSION_REQUEST(request) || data != pod.active) {
+		return FALSE;
+	}
+	webkit_permission_request_allow(request);
+	podShowMessage("Press Esc to get the mouse back", false);
+	return TRUE;
+}
+
 static void pageClosed(WebKitWebView *web, gpointer data) {
 	later(((Tab *)data)->id, "closed", NULL);
 }
@@ -873,6 +882,7 @@ static Tab *addTab(WebKitWebView *opener) {
 	g_signal_connect(tab->web, "web-process-terminated", G_CALLBACK(webProcessStopped), tab);
 	g_signal_connect(tab->web, "decide-policy", G_CALLBACK(decidePolicy), tab);
 	g_signal_connect(tab->web, "create", G_CALLBACK(tabRequested), tab);
+	g_signal_connect(tab->web, "permission-request", G_CALLBACK(permissionRequested), tab);
 	g_signal_connect(tab->web, "close", G_CALLBACK(pageClosed), tab);
 	g_signal_connect(tab->web, "enter-fullscreen", G_CALLBACK(fullscreenEntered), tab);
 	g_signal_connect(tab->web, "leave-fullscreen", G_CALLBACK(fullscreenLeft), tab);

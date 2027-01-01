@@ -118,11 +118,7 @@ static NSColor *errorColor(void) {
 }
 
 - (void)mouseDown:(NSEvent *)event {
-	if (self.currentEditor) {
-		[super mouseDown:event];
-	} else {
-		[self selectText:nil];
-	}
+	[self selectText:nil];
 }
 
 @end
@@ -1107,6 +1103,14 @@ static void wipeSavedCookies(void) {
 		[self focusPage];
 	}
 	return opened;
+}
+
+- (void)_webViewDidRequestPointerLock:(WKWebView *)web completionHandler:(void (^)(BOOL allowed))done {
+	BOOL allowed = web == self.web && self.window.isKeyWindow;
+	done(allowed);
+	if (allowed) {
+		[self showMessage:@"Press Esc to get the mouse back" isError:NO];
+	}
 }
 
 - (void)webViewDidClose:(TabView *)web {
