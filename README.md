@@ -62,9 +62,9 @@ On Windows, use `go build -ldflags "-H=windowsgui"` to start it without a consol
 
 ## First start
 
-There is nothing to set up. Dolphin downloads its block list the first time it starts and gets a new one every week. Ads in YouTube videos are blocked too.
+There is nothing to set up. The block list comes with Dolphin, and ads in YouTube videos are blocked too. The first start takes a few seconds longer, because the web engine prepares the list once.
 
-To get a new list right away, type `:filters` in the address bar and press Enter.
+Dolphin does not connect to anything by itself. To get a newer block list, type `:filters` in the address bar and press Enter, or turn on "Update the block list by itself" in `dolphin:settings` to get one every week.
 
 ## Shortcuts
 
@@ -112,7 +112,19 @@ They work when you are not typing in a text field. Press `Esc` to leave a text f
 | `name` | Opens that bookmark |
 | `:filters` | Downloads the block lists now |
 | `dolphin:settings` | Opens the settings |
+| `dolphin:history` | Opens the pages you visited |
+| `dolphin:downloads` | Opens your downloads |
 | `dolphin:blank` | Opens the start page with your bookmarks |
+
+## Downloads
+
+Files go to your Downloads folder. `dolphin:downloads` shows how far they are, and there you can stop, open or find them. Closing Dolphin stops the ones that are still running.
+
+## History
+
+Dolphin keeps no history until you turn on "Keep visited pages" in `dolphin:settings`. `dolphin:history` then lists the pages you visited, newest first, and `dolphin:downloads` remembers finished downloads. Turning it off again deletes both lists.
+
+Both are plain text files, `history` and `downloads`, in `~/.local/share/dolphin` on macOS and Linux and in `%LOCALAPPDATA%\dolphin\data` on Windows.
 
 ## Settings
 
@@ -153,7 +165,7 @@ restore_tabs = no
 # Default: none, so searching is off until you set it
 default_search = https://google.com/search?q=
 
-# Keep a list of the pages you visited: yes or no.
+# Keep a list of the pages you visited and the files you downloaded: yes or no.
 # Default: no
 save_history = yes
 
@@ -164,6 +176,10 @@ https_only = no
 # Block ads and trackers, also in YouTube videos: yes or no.
 # Default: yes
 adblock = yes
+
+# Download a new block list every week: yes or no.
+# Default: no, the list only changes when you type :filters
+update_filters = no
 
 # persistent: keep cookies
 # session: delete them when Dolphin closes
@@ -178,6 +194,7 @@ letter_keys = no
 # The lines below have no "=" and can be used as many times as you like.
 
 # Block lists to use instead of the built-in one, which is HaGeZi Pro++.
+# A list is downloaded once when you add it.
 # Works with hosts files and with lists of ||example.com^ lines.
 # blocklist https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
 
@@ -204,4 +221,4 @@ letter_keys = no
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The built-in block list is [HaGeZi Multi PRO++](https://github.com/hagezi/dns-blocklists), unchanged, under the [GPL-3.0](filters/LICENSE).
