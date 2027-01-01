@@ -30,6 +30,7 @@ const (
 	viewGetDocumentTitle           = 48
 	viewAddWebResourceRequested    = 55
 	viewAddWindowCloseRequested    = 59
+	view4AddDownloadStarting       = 75
 	view22AddRequestFilter         = 123
 
 	navigationGetURL    = 3
@@ -40,6 +41,22 @@ const (
 	newWindowPutHandled      = 6
 	newWindowIsUserInitiated = 8
 	newWindowGetDeferral     = 9
+
+	startingGetDownload = 3
+	startingGetPath     = 6
+	startingPutPath     = 7
+	startingPutHandled  = 9
+
+	downloadAddStateChanged = 7
+	downloadGetURL          = 9
+	downloadGetTotalBytes   = 12
+	downloadGetBytes        = 13
+	downloadGetState        = 16
+	downloadGetProblem      = 17
+	downloadCancel          = 18
+
+	downloadInterrupted = 1
+	downloadCompleted   = 2
 
 	allRequestSources = 0xFFFFFFFF
 
@@ -56,6 +73,13 @@ var view22ID = windows.GUID{
 	Data4: [8]byte{0xA3, 0x98, 0x69, 0x69, 0xDD, 0xE2, 0x6C, 0x0A},
 }
 
+var view4ID = windows.GUID{
+	Data1: 0x20D02D59,
+	Data2: 0x6DF2,
+	Data3: 0x42DC,
+	Data4: [8]byte{0xBD, 0x06, 0xF9, 0x8A, 0x69, 0x4B, 0x13, 0x02},
+}
+
 type comObject struct {
 	vtbl *[128]edge.ComProc
 }
@@ -66,6 +90,29 @@ func (o *comObject) addRef() {
 
 func (o *comObject) release() {
 	o.vtbl[comRelease].Call(uintptr(unsafe.Pointer(o)))
+}
+
+func (o *comObject) as(id *windows.GUID) *comObject {
+	var other *comObject
+	o.vtbl[comQueryInterface].Call(uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(id)), uintptr(unsafe.Pointer(&other)))
+	return other
+}
+
+func (o *comObject) object(getter int) *comObject {
+	var other *comObject
+	o.vtbl[getter].Call(uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(&other)))
+	return other
+}
+
+func (o *comObject) number(getter int) int64 {
+	var number int64
+	o.vtbl[getter].Call(uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(&number)))
+	return number
+}
+
+func (o *comObject) on(event int, h *comHandler) {
+	var token int64
+	o.vtbl[event].Call(uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(h)), uintptr(unsafe.Pointer(&token)))
 }
 
 func (o *comObject) text(getter int) string {
@@ -134,13 +181,7 @@ func (t *winTab) newHandler(invoke func(result uintptr, object *comObject)) *com
 
 func (t *winTab) on(event int, handle func(args *comObject)) {
 	h := t.newHandler(func(_ uintptr, args *comObject) { handle(args) })
-	view := (*comObject)(unsafe.Pointer(t.view))
-	var token int64
-	view.vtbl[event].Call(
-		uintptr(unsafe.Pointer(view)),
-		uintptr(unsafe.Pointer(h)),
-		uintptr(unsafe.Pointer(&token)),
-	)
+	(*comObject)(unsafe.Pointer(t.view)).on(event, h)
 }
 
 func (t *winTab) addScript(script string, done func()) {
@@ -213,13 +254,7 @@ func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shoul
 		_ = response.Release()
 	})
 
-	view := (*comObject)(unsafe.Pointer(t.view))
-	var view22 *comObject
-	view.vtbl[comQueryInterface].Call(
-		uintptr(unsafe.Pointer(view)),
-		uintptr(unsafe.Pointer(&view22ID)),
-		uintptr(unsafe.Pointer(&view22)),
-	)
+	view22 := (*comObject)(unsafe.Pointer(t.view)).as(&view22ID)
 	if view22 == nil {
 		t.browser.AddWebResourceRequestedFilter("*", edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
 		t.on(viewAddFrameNavigationStarting, func(args *comObject) {
@@ -238,6 +273,15 @@ func (t *winTab) blockRequests(environment *edge.ICoreWebView2Environment, shoul
 		edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
 		allRequestSources,
 	)
+}
+
+func (t *winTab) onDownload(start func(args *comObject)) {
+	view4 := (*comObject)(unsafe.Pointer(t.view)).as(&view4ID)
+	if view4 == nil {
+		return
+	}
+	defer view4.release()
+	view4.on(view4AddDownloadStarting, t.newHandler(func(_ uintptr, args *comObject) { start(args) }))
 }
 
 func (t *winTab) servePages(environment *edge.ICoreWebView2Environment, prefix string, page func(url string) string) {
@@ -292,11 +336,6 @@ func (t *winTab) pageOf(request string) string {
 		return request
 	}
 	return t.url
-}
-
-func withoutFragment(url string) string {
-	url, _, _ = strings.Cut(url, "#")
-	return url
 }
 
 func (t *winTab) clearCookies() {

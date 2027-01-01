@@ -10,10 +10,10 @@ import (
 )
 
 var (
-	valueSettings = []string{"homepage", "default_search", "save_history", "https_only", "adblock", "cookies", "letter_keys", "restore_tabs"}
+	valueSettings = []string{"homepage", "default_search", "save_history", "https_only", "adblock", "update_filters", "cookies", "letter_keys", "restore_tabs"}
 	lineSettings  = []string{"search", "allow_ads", "allow_http", "blocklist", "bind"}
 	needsAddress  = []string{"default_search", "search", "blocklist"}
-	needsRestart  = []string{"save_history", "adblock", "cookies", "allow_ads", "blocklist", "letter_keys", "bind"}
+	needsRestart  = []string{"adblock", "update_filters", "cookies", "allow_ads", "blocklist", "letter_keys", "bind"}
 )
 
 type settingOption struct{ Value, Label string }
@@ -54,6 +54,8 @@ func (t Tide) settings() []setting {
 		{Name: "search", Label: "Search one site", Hint: "A short name and an address on each line, then type \"w dolphins\"",
 			Value: strings.Join(searches, "\n"), Empty: "w https://en.wikipedia.org/w/index.php?search=", Lines: true},
 		{Name: "adblock", Label: "Block ads", Hint: "And trackers, also in YouTube videos", Value: answer[t.Adblock], Options: yesNo},
+		{Name: "update_filters", Label: "Update the block list by itself", Hint: "Once a week. Otherwise only when you type :filters in the address bar",
+			Value: answer[t.UpdateFilters], Options: yesNo},
 		{Name: "allow_ads", Label: "Sites that may show ads", Hint: "One site on each line",
 			Value: strings.Join(t.adSites(), "\n"), Empty: "example.com", Lines: true},
 		{Name: "blocklist", Label: "Block lists", Hint: "One address on each line, used instead of the built-in list",
@@ -61,7 +63,7 @@ func (t Tide) settings() []setting {
 		{Name: "https_only", Label: "Only https", Hint: "Opens http pages as https", Value: answer[t.HTTPSOnly], Options: yesNo},
 		{Name: "allow_http", Label: "Sites that may use http", Hint: "One site on each line",
 			Value: strings.Join(httpSites, "\n"), Empty: "example.com", Lines: true},
-		{Name: "save_history", Label: "Keep visited pages", Value: answer[t.SaveHistory], Options: yesNo},
+		{Name: "save_history", Label: "Keep visited pages", Hint: "And finished downloads. Turning this off deletes both lists", Value: answer[t.SaveHistory], Options: yesNo},
 		{Name: "cookies", Label: "Keep cookies", Hint: "They keep you signed in", Value: t.Cookies,
 			Options: []settingOption{{"persistent", "Yes"}, {"session", "Until closed"}, {"none", "No"}}},
 		{Name: "letter_keys", Label: "Single-letter keys", Hint: "Control Dolphin with j, k, f and others. Turn this off for games and sites with their own shortcuts",
@@ -94,6 +96,10 @@ func (d *Dolphin) handleSetting(query string) {
 	}
 	d.tide, d.skimmer.tide = tide, tide
 	d.rememberTabs()
+	if !tide.SaveHistory {
+		d.forgetVisits()
+		d.forgetDownloads()
+	}
 	if slices.Contains(needsRestart, form.Get("name")) {
 		d.pod.ShowMessage("Saved. Restart Dolphin to use it", false)
 		return

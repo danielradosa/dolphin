@@ -22,6 +22,8 @@ jobs:
           go-version-file: go.mod
 
       - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: Use the newest block list
+        run: filters/update.sh || echo "::warning::The release uses the block list from the repository"
       - run: go test .
       - run: linux/package.sh "$PWD/dolphin-linux-${{ matrix.name }}.tar.gz"
 
@@ -41,10 +43,12 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Use the newest block list
+        run: filters/update.sh || echo "::warning::The release uses the block list from the repository"
       - run: go test .
 
       - name: Build dolphin.exe
-        run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags -H=windowsgui -o dolphin.exe .
+        run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o dolphin.exe .
 
       - name: Build dolphin.dmg
         run: mac/package.sh "${GITHUB_REF_NAME#v}" dolphin.dmg

@@ -14,6 +14,11 @@ type fakePod struct {
 	active  int
 	loaded  []string
 	labels  []string
+
+	messages []string
+	stopped  []int
+	opened   []string
+	reloads  int
 }
 
 func (p *fakePod) NewTab() int       { p.lastTab++; return p.lastTab }
@@ -22,10 +27,16 @@ func (p *fakePod) CloseTab(int)      {}
 func (p *fakePod) LoadURL(url string) {
 	p.loaded = append(p.loaded, fmt.Sprintf("%d %s", p.active, url))
 }
-func (p *fakePod) SetURLBar(string)         {}
-func (p *fakePod) SetStatus(_, _ string)    {}
-func (p *fakePod) ShowMessage(string, bool) {}
-func (p *fakePod) SetTitle(string)          {}
+func (p *fakePod) SetURLBar(string)      {}
+func (p *fakePod) SetStatus(_, _ string) {}
+func (p *fakePod) ShowMessage(text string, _ bool) {
+	p.messages = append(p.messages, text)
+}
+func (p *fakePod) Reload()                             { p.reloads++ }
+func (p *fakePod) StopDownload(id int)                 { p.stopped = append(p.stopped, id) }
+func (p *fakePod) DownloadProgress(int) (int64, int64) { return 12_000_000, 80_000_000 }
+func (p *fakePod) OpenFile(path string)                { p.opened = append(p.opened, path) }
+func (p *fakePod) SetTitle(string)                     {}
 func (p *fakePod) UpdateTabs(l []TabLabel, _ int) {
 	p.labels = nil
 	for _, label := range l {
@@ -44,7 +55,7 @@ func startDolphin(t *testing.T, folder, config string) (*Dolphin, *fakePod) {
 		t.Fatal(err)
 	}
 	pod := &fakePod{}
-	d := &Dolphin{cove: cove, tide: tide, skimmer: LoadSkimmer(folder, tide), buoys: map[string]string{},
+	d := &Dolphin{cove: cove, tide: tide, skimmer: NewSkimmer(folder, tide), buoys: map[string]string{},
 		pages: pagePrefix + "secret/", pod: pod, session: loadSession(cove.SessionFile())}
 	d.handleReady()
 	return d, pod
@@ -60,7 +71,7 @@ func TestLastTabsOpenAgain(t *testing.T) {
 		d.handleTitleChange(id+2, strings.TrimPrefix(url, "https://"))
 	}
 	d.pickTab(3)
-	d.handleWindowState("the window")
+	d.handleQuit("the window")
 
 	d, pod := startDolphin(t, folder, "restore_tabs = yes\n")
 	if want := []string{"2 https://b.com/"}; !slices.Equal(pod.loaded, want) {
@@ -89,7 +100,7 @@ func TestTabsAreOnlyKeptWhenAskedFor(t *testing.T) {
 	folder := t.TempDir()
 	d, _ := startDolphin(t, folder, "")
 	d.handleURLChange(1, "https://a.com/")
-	d.handleWindowState("size")
+	d.handleQuit("size")
 	saved, err := os.ReadFile(d.cove.SessionFile())
 	if err != nil || strings.Contains(string(saved), "a.com") || !strings.Contains(string(saved), "size") {
 		t.Errorf("saved %s, error %v", saved, err)

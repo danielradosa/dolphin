@@ -7,7 +7,7 @@ import (
 
 func testDolphin() *Dolphin {
 	tide := DefaultTide()
-	return &Dolphin{pages: pagePrefix + "secret/", tide: tide, blocked: 1, buoys: map[string]string{}}
+	return &Dolphin{pages: pagePrefix + "secret/", tide: tide, blocks: "some", buoys: map[string]string{}}
 }
 
 func TestAddressesAreLocated(t *testing.T) {
@@ -15,18 +15,21 @@ func TestAddressesAreLocated(t *testing.T) {
 	tide.Searches["w"] = "https://w.org/?q="
 	buoys := map[string]string{"gh": "https://github.com"}
 	for input, want := range map[string]string{
-		"":                   "dolphin:blank",
-		"dolphin:blank":      "dolphin:blank",
-		"Dolphin:Settings":   "dolphin:settings",
-		"dolphin:nope":       "dolphin:no-page",
-		"dolphin://x/set?a":  "dolphin:no-page",
-		"dolphin: the movie": "dolphin:no-search",
-		"two words":          "dolphin:no-search",
-		"gh":                 "https://github.com",
-		"w two words":        "https://w.org/?q=two+words",
-		"example.com":        "https://example.com",
-		"localhost:80":       "http://localhost:80",
-		"about:blank":        "about:blank",
+		"":                      "dolphin:blank",
+		"dolphin:blank":         "dolphin:blank",
+		"Dolphin:Settings":      "dolphin:settings",
+		"dolphin:history":       "dolphin:history",
+		"dolphin:Downloads":     "dolphin:downloads",
+		"dolphin:history?clear": "dolphin:no-page",
+		"dolphin:nope":          "dolphin:no-page",
+		"dolphin://x/set?a":     "dolphin:no-page",
+		"dolphin: the movie":    "dolphin:no-search",
+		"two words":             "dolphin:no-search",
+		"gh":                    "https://github.com",
+		"w two words":           "https://w.org/?q=two+words",
+		"example.com":           "https://example.com",
+		"localhost:80":          "http://localhost:80",
+		"about:blank":           "about:blank",
 	} {
 		if got := Locate(input, tide, buoys); got != want {
 			t.Errorf("%q: got %q, want %q", input, got, want)
@@ -40,7 +43,7 @@ func TestAddressesAreLocated(t *testing.T) {
 
 func TestOwnPagesKeepTheirAddressSecret(t *testing.T) {
 	d := testDolphin()
-	for _, name := range []string{"dolphin:blank", "dolphin:settings", "dolphin:no-search"} {
+	for _, name := range []string{"dolphin:blank", "dolphin:settings", "dolphin:history", "dolphin:downloads", "dolphin:no-search"} {
 		if address := d.addressOf(name); address != d.pages+name[len("dolphin:"):] || d.nameOf(address) != name {
 			t.Errorf("%s became %s and then %s", name, address, d.nameOf(address))
 		}
@@ -61,7 +64,7 @@ func TestOwnPagesKeepTheirAddressSecret(t *testing.T) {
 func TestWebsitesCannotReachOwnPages(t *testing.T) {
 	d := testDolphin()
 	for _, address := range []string{
-		"dolphin:set?name=adblock&value=no", "dolphin:settings", "dolphin:blank", "dolphin://guess/settings", "DOLPHIN:set?name=adblock&value=no",
+		"dolphin:set?name=adblock&value=no", "dolphin:settings", "dolphin:history", "dolphin:downloads?open=1", "dolphin:blank", "dolphin://guess/settings", "DOLPHIN:set?name=adblock&value=no",
 	} {
 		name := d.nameOf(address)
 		if name != "dolphin:no-page" || d.addressOf(name) != d.pages+"no-page" {
@@ -107,7 +110,7 @@ func TestStartPageListsBookmarks(t *testing.T) {
 		t.Error("bookmarks are not in order")
 	}
 
-	d.blocked = 0
+	d.blocks = ""
 	if !strings.Contains(d.page(d.pages+"blank"), "not blocked yet") {
 		t.Error("nothing says that ads are not blocked")
 	}

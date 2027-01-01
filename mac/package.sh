@@ -12,7 +12,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp assets/Dolphin.icns "$app/Contents/Resources/"
 
 for arch in arm64 amd64; do
-  CGO_ENABLED=1 GOARCH=$arch go build -trimpath -o "$work/dolphin-$arch" .
+  CGO_ENABLED=1 GOARCH=$arch go build -trimpath -ldflags "-s -w" -o "$work/dolphin-$arch" .
 done
 lipo -create -output "$app/Contents/MacOS/dolphin" "$work/dolphin-arm64" "$work/dolphin-amd64"
 
@@ -32,6 +32,7 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCameraUsageDescription</key><string>A website wants to use the camera.</string>
   <key>NSMicrophoneUsageDescription</key><string>A website wants to use the microphone.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Dolphin saves the files you download there.</string>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
 </dict>

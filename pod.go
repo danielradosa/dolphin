@@ -17,7 +17,11 @@ type Pod interface {
 	Find(text string)
 	FocusURLBar(start string)
 	Later(f func())
-	SetBlockedDomains(domains []string, done func(ok bool))
+	SetBlockList(list BlockList, done func(ok bool))
+	DownloadProgress(id int) (received, total int64)
+	StopDownload(id int)
+	OpenFile(path string)
+	ShowFile(path string)
 	SetURLBar(text string)
 	SetStatus(mode, side string)
 	ShowMessage(text string, isError bool)
@@ -26,19 +30,18 @@ type Pod interface {
 }
 
 type PodOptions struct {
-	DataDir        string
-	WindowState    string
-	SaveHistory    bool
-	Cookies        string
-	FiltersDir     string
-	BlockedDomains []string
-	RequiresHTTPS  func(url string) bool
-	AllowAds       []string
-	ShouldBlock    func(url, pageURL string) bool
-	KeyScript      func(send string) string
-	PageScript     string
-	Pages          string // secret start of the addresses of dolphin's own pages
-	Page           func(url string) string
+	DataDir       string
+	WindowState   string
+	SaveHistory   bool
+	Cookies       string
+	FiltersDir    string
+	BlockList     BlockList
+	RequiresHTTPS func(url string) bool
+	ShouldBlock   func(url, pageURL string) bool
+	KeyScript     func(send string) string
+	PageScript    string
+	Pages         string // secret start of the addresses of dolphin's own pages
+	Page          func(url string) string
 }
 
 func (o PodOptions) isBlank(url string) bool {
@@ -56,6 +59,9 @@ type Whistles struct {
 	OnModeChange    func(tab int, mode string)
 	OnLoadingChange func(tab int, loading bool)
 	OnAction        func(name string)
-	OnSetting       func(query string)
-	OnWindowState   func(state string)
+	OnCommand       func(command string)
+	OnProblem       func(address string)
+	OnDownload      func(address, name, folder string) (id int, path string)
+	OnDownloadEnd   func(id int, size int64, problem string)
+	OnQuit          func(windowState string)
 }

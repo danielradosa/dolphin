@@ -77,12 +77,6 @@ func (d *Dolphin) saveSession(now session) {
 	}
 }
 
-func (d *Dolphin) handleWindowState(state string) {
-	now := d.openPages()
-	now.Window = state
-	d.saveSession(now)
-}
-
 func (d *Dolphin) restoreTabs() bool {
 	last := d.session
 	if !d.tide.RestoreTabs || len(last.Tabs) == 0 {

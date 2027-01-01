@@ -115,7 +115,25 @@ const (
 	maxUpgrades    = 5
 )
 
-const pagePrefix = "https://dolphin.invalid/"
+const (
+	pagePrefix     = "https://dolphin.invalid/"
+	checksRequests = true
+)
+
+var downloadProblems = map[int32]string{
+	1:  "The file could not be saved.",
+	2:  "Windows does not let Dolphin save there.",
+	3:  "The disk is full.",
+	4:  "The file name is too long.",
+	5:  "The file is too large for this disk.",
+	6:  "Windows found something harmful in it.",
+	8:  "A setting of this computer blocked it.",
+	9:  "The security check failed.",
+	10: "The file was cut short.",
+	11: "The file arrived damaged.",
+}
+
+const lostDownload = "The connection was lost or the site refused it."
 
 var browserArgs = []string{
 	"--disable-background-networking",
@@ -187,6 +205,7 @@ type winPod struct {
 	environment *edge.ICoreWebView2Environment
 	tabs        map[int]*winTab
 	closedTabs  []*winTab
+	downloads   map[int]*winDownload
 	active      *winTab
 	first       *winTab
 	lastTab     int
@@ -205,10 +224,16 @@ type winPod struct {
 	inputTime  uint32
 	checksLeft int
 
-	queueLock sync.Mutex
-	queue     []func()
-	ready     bool
-	closed    bool
+	queueLock   sync.Mutex
+	queue       []func()
+	ready       bool
+	oldHandlers []*comHandler
+	closed      bool
+}
+
+type winDownload struct {
+	operation *comObject
+	changed   *comHandler
 }
 
 var activePod *winPod
@@ -261,6 +286,7 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		opts:      opts,
 		whistles:  w,
 		tabs:      make(map[int]*winTab),
+		downloads: make(map[int]*winDownload),
 	}
 	p.createURLEdit(hInstance)
 	p.restoreWindow()
@@ -444,7 +470,7 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmDestroy:
 		if activePod != nil {
-			activePod.whistles.OnWindowState(activePod.windowState())
+			activePod.whistles.OnQuit(activePod.windowState())
 			activePod.closed = true
 			if activePod.active != nil && activePod.opts.Cookies != "persistent" {
 				activePod.active.clearCookies()
@@ -474,8 +500,8 @@ func (p *winPod) later(f func()) {
 
 func (p *winPod) Later(f func()) { p.later(f) }
 
-func (p *winPod) SetBlockedDomains(domains []string, done func(ok bool)) {
-	p.opts.BlockedDomains = domains
+func (p *winPod) SetBlockList(list BlockList, done func(ok bool)) {
+	p.opts.BlockList = list
 	for _, t := range p.tabs {
 		if t.ready {
 			p.startBlocking(t)
@@ -485,7 +511,7 @@ func (p *winPod) SetBlockedDomains(domains []string, done func(ok bool)) {
 }
 
 func (p *winPod) startBlocking(t *winTab) {
-	if len(p.opts.BlockedDomains) > 0 && p.opts.ShouldBlock != nil && !t.blocking {
+	if p.opts.BlockList.ID != "" && p.opts.ShouldBlock != nil && !t.blocking {
 		t.blockRequests(p.environment, p.opts.ShouldBlock)
 	}
 }
@@ -611,6 +637,7 @@ func (p *winPod) setUp(t *winTab) {
 		}
 	})
 	t.on(viewAddSourceChanged, func(*comObject) { p.reportURL(t) })
+	t.onDownload(p.startDownload)
 	t.on(viewAddNewWindowRequested, func(args *comObject) { p.openPopup(t, args) })
 	t.on(viewAddDocumentTitleChanged, func(*comObject) {
 		if p.whistles.OnTitleChange != nil {
@@ -669,7 +696,11 @@ func (p *winPod) openPopup(from *winTab, args *comObject) {
 	if userInitiated == 0 {
 		return
 	}
-	if action, ok := strings.CutPrefix(args.text(newWindowGetURL), from.keyPrefix); ok {
+	url := args.text(newWindowGetURL)
+	if p.takeCommand(url) {
+		return
+	}
+	if action, ok := strings.CutPrefix(url, from.keyPrefix); ok {
 		p.later(func() {
 			if from == p.active && slices.Contains(bindable, action) {
 				p.whistles.OnAction(action)
@@ -693,9 +724,8 @@ func (p *winPod) openPopup(from *winTab, args *comObject) {
 
 func (p *winPod) keepHTTPS(t *winTab, args *comObject) {
 	url := args.text(navigationGetURL)
-	if query, ok := strings.CutPrefix(url, p.opts.Pages+"set?"); ok {
+	if p.takeCommand(url) {
 		args.vtbl[navigationPutCancel].Call(uintptr(unsafe.Pointer(args)), 1)
-		p.later(func() { p.whistles.OnSetting(query) })
 		return
 	}
 	t.opening = withoutFragment(url)
@@ -723,6 +753,105 @@ func (p *winPod) keepHTTPS(t *winTab, args *comObject) {
 			_ = t.view.NavigateToString("<script>location.replace(" + string(target) + ")</script>")
 		}
 	})
+}
+
+func (p *winPod) takeCommand(url string) bool {
+	command, ok := commandIn(url, p.opts.Pages)
+	if ok {
+		p.later(func() { p.whistles.OnCommand(command) })
+	}
+	return ok
+}
+
+func (p *winPod) startDownload(args *comObject) {
+	operation := args.object(startingGetDownload)
+	if operation == nil {
+		return
+	}
+	self := uintptr(unsafe.Pointer(args))
+	given := args.text(startingGetPath)
+	id, path := p.whistles.OnDownload(operation.text(downloadGetURL), filepath.Base(given), filepath.Dir(given))
+	if path != given {
+		if wanted, err := windows.UTF16PtrFromString(path); err == nil {
+			args.vtbl[startingPutPath].Call(self, uintptr(unsafe.Pointer(wanted)))
+		}
+	}
+	args.vtbl[startingPutHandled].Call(self, 1)
+
+	download := &winDownload{operation: operation}
+	download.changed = &comHandler{vtbl: &comHandlerVtbl, invoke: func(uintptr, *comObject) { p.checkDownload(id) }}
+	p.downloads[id] = download
+	operation.on(downloadAddStateChanged, download.changed)
+}
+
+func (p *winPod) checkDownload(id int) {
+	download := p.downloads[id]
+	if download == nil || p.closed {
+		return
+	}
+	size := download.operation.number(downloadGetBytes)
+	problem := ""
+	switch int32(download.operation.number(downloadGetState)) {
+	case downloadCompleted:
+	case downloadInterrupted:
+		problem = downloadProblems[int32(download.operation.number(downloadGetProblem))]
+		if problem == "" {
+			problem = lostDownload
+		}
+	default:
+		return
+	}
+	p.later(func() {
+		p.forgetDownload(id)
+		p.whistles.OnDownloadEnd(id, size, problem)
+	})
+}
+
+func (p *winPod) forgetDownload(id int) {
+	if download := p.downloads[id]; download != nil {
+		delete(p.downloads, id)
+		p.oldHandlers = append(p.oldHandlers, download.changed)
+		download.operation.release()
+	}
+}
+
+func (p *winPod) DownloadProgress(id int) (int64, int64) {
+	download := p.downloads[id]
+	if download == nil {
+		return 0, 0
+	}
+	return download.operation.number(downloadGetBytes), download.operation.number(downloadGetTotalBytes)
+}
+
+func (p *winPod) StopDownload(id int) {
+	if download := p.downloads[id]; download != nil {
+		download.operation.vtbl[downloadCancel].Call(uintptr(unsafe.Pointer(download.operation)))
+		p.forgetDownload(id)
+	}
+}
+
+func (p *winPod) OpenFile(path string) {
+	p.launch(path, "")
+}
+
+func (p *winPod) ShowFile(path string) {
+	p.launch("explorer.exe", `/select,"`+path+`"`)
+}
+
+func (p *winPod) launch(program, arguments string) {
+	file, err := windows.UTF16PtrFromString(program)
+	if err != nil {
+		return
+	}
+	var words *uint16
+	if arguments != "" {
+		if words, err = windows.UTF16PtrFromString(arguments); err != nil {
+			return
+		}
+	}
+	if err := windows.ShellExecute(windows.Handle(p.hwnd), nil, file, words, nil, windows.SW_SHOWNORMAL); err != nil {
+		p.ShowMessage("Windows could not open it", true)
+	}
 }
 
 func (p *winPod) needsUpgrade(url string) bool {

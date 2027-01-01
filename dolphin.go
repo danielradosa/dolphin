@@ -18,6 +18,7 @@ type Tab struct {
 	mode     string
 	loading  bool
 	asleep   bool
+	visit    *visit
 }
 
 const lastTabNumber = 9
@@ -34,7 +35,7 @@ type Dolphin struct {
 	tide       Tide
 	buoys      map[string]string
 	skimmer    *Skimmer
-	blocked    int
+	blocks     string
 	updating   bool
 	letterKeys bool
 	pod        Pod
@@ -44,6 +45,12 @@ type Dolphin struct {
 	tabs       []*Tab
 	activeTab  int
 	closedURLs []string
+
+	downloads       []*download
+	downloadsLoaded bool
+	lastDownload    int
+
+	failedAddress string
 }
 
 func openConfig() (Cove, Tide, error) {
@@ -74,14 +81,16 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		buoys = make(map[string]string)
 	}
 
-	skimmer := LoadSkimmer(cove.FiltersDir(), tide)
-	domains := skimmer.BlockedDomains()
+	skimmer, blocks := NewSkimmer(cove.FiltersDir(), tide), NewBlockList(cove.FiltersDir(), tide)
+	if checksRequests {
+		go skimmer.blocked()
+	}
 	d := &Dolphin{
 		cove:     cove,
 		tide:     tide,
 		buoys:    buoys,
 		skimmer:  skimmer,
-		blocked:  len(domains),
+		blocks:   blocks.ID,
 		startURL: startURL,
 
 		letterKeys: tide.LetterKeys,
@@ -90,19 +99,18 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 	}
 
 	opts := PodOptions{
-		DataDir:        cove.EngineDataDir(),
-		WindowState:    d.session.Window,
-		SaveHistory:    tide.SaveHistory,
-		Cookies:        tide.Cookies,
-		FiltersDir:     cove.FiltersDir(),
-		BlockedDomains: domains,
-		AllowAds:       tide.adSites(),
-		RequiresHTTPS:  func(url string) bool { return d.skimmer.RequiresHTTPS(url) },
-		ShouldBlock:    func(url, pageURL string) bool { return d.skimmer.ShouldBlock(url, pageURL) },
-		KeyScript:      tide.KeyScript,
-		PageScript:     tide.PageScript(),
-		Pages:          d.pages,
-		Page:           d.page,
+		DataDir:       cove.EngineDataDir(),
+		WindowState:   d.session.Window,
+		SaveHistory:   tide.SaveHistory,
+		Cookies:       tide.Cookies,
+		FiltersDir:    cove.FiltersDir(),
+		BlockList:     blocks,
+		RequiresHTTPS: func(url string) bool { return d.skimmer.RequiresHTTPS(url) },
+		ShouldBlock:   func(url, pageURL string) bool { return d.skimmer.ShouldBlock(url, pageURL) },
+		KeyScript:     tide.KeyScript,
+		PageScript:    tide.PageScript(),
+		Pages:         d.pages,
+		Page:          d.page,
 	}
 
 	whistles := Whistles{
@@ -114,8 +122,11 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 		OnTabPicked:   d.pickTab,
 		OnTabClosed:   d.closeTab,
 		OnAction:      d.handleAction,
-		OnSetting:     d.handleSetting,
-		OnWindowState: d.handleWindowState,
+		OnCommand:     d.handleCommand,
+		OnProblem:     d.handleProblem,
+		OnDownload:    d.handleDownload,
+		OnDownloadEnd: d.handleDownloadEnd,
+		OnQuit:        d.handleQuit,
 
 		OnModeChange:    d.handleModeChange,
 		OnLoadingChange: d.handleLoadingChange,
@@ -138,7 +149,13 @@ func (d *Dolphin) handleReady() {
 	if !restored || d.startURL != "" {
 		d.newTab()
 	}
-	if filtersAreOld(d.cove.FiltersDir(), d.tide) {
+	if !d.tide.SaveHistory {
+		d.forgetVisits()
+		d.forgetDownloads()
+	} else if err := trimHistory(d.cove.HistoryFile()); err != nil {
+		fmt.Fprintln(os.Stderr, "dolphin: history error:", err)
+	}
+	if wantsDownload(d.cove.FiltersDir(), d.tide) {
 		d.updateFilters()
 	}
 	if d.startURL != "" {
@@ -188,21 +205,23 @@ func (d *Dolphin) updateFilters() {
 	tide := d.tide
 	go func() {
 		err := UpdateFilters(d.cove.FiltersDir(), tide)
-		skimmer := LoadSkimmer(d.cove.FiltersDir(), tide)
-		domains := skimmer.BlockedDomains()
-		d.pod.Later(func() { d.useFilters(skimmer, domains, err) })
+		skimmer, blocks := NewSkimmer(d.cove.FiltersDir(), tide), NewBlockList(d.cove.FiltersDir(), tide)
+		if checksRequests {
+			skimmer.blocked()
+		}
+		d.pod.Later(func() { d.useFilters(skimmer, blocks, err) })
 	}()
 }
 
-func (d *Dolphin) useFilters(skimmer *Skimmer, domains []string, problem error) {
+func (d *Dolphin) useFilters(skimmer *Skimmer, blocks BlockList, problem error) {
 	if problem != nil {
 		fmt.Fprintln(os.Stderr, "dolphin:", problem)
 	}
 	d.skimmer = skimmer
-	d.pod.SetBlockedDomains(domains, func(ok bool) {
+	d.pod.SetBlockList(blocks, func(ok bool) {
 		d.updating = false
 		if ok {
-			d.blocked = len(domains)
+			d.blocks = blocks.ID
 		}
 		switch {
 		case problem != nil:
@@ -210,7 +229,7 @@ func (d *Dolphin) useFilters(skimmer *Skimmer, domains []string, problem error) 
 		case !ok:
 			d.pod.ShowMessage("The ad blocker could not use the new list", true)
 		default:
-			d.pod.ShowMessage(fmt.Sprintf("Blocking %d domains. Reload to use it on this page", len(domains)), false)
+			d.pod.ShowMessage("The block list is up to date. Reload to use it on this page", false)
 		}
 	})
 }
@@ -250,7 +269,12 @@ func (d *Dolphin) handleURLChange(id int, u string) {
 	if i < 0 || d.tabs[i].asleep {
 		return
 	}
-	d.tabs[i].url = d.nameOf(u)
+	address := d.nameOf(u)
+	d.startVisit(d.tabs[i], address)
+	if d.tabs[i].url == downloadsName && address != downloadsName {
+		d.tabs[i].title = ""
+	}
+	d.tabs[i].url = address
 	if i == d.activeTab {
 		d.showURL()
 	}
@@ -262,7 +286,11 @@ func (d *Dolphin) handleTitleChange(id int, title string) {
 	if i < 0 || d.tabs[i].asleep {
 		return
 	}
+	if title == "" && d.tabs[i].url == downloadsName {
+		return
+	}
 	d.tabs[i].title = title
+	d.nameVisit(d.tabs[i], title)
 	if i == d.activeTab {
 		d.showTitle()
 	}
@@ -369,6 +397,7 @@ func (d *Dolphin) closeTab(id int) {
 	if u := d.tabs[i].url; !isBlank(u) {
 		d.closedURLs = append(d.closedURLs, u)
 	}
+	d.saveVisit(d.tabs[i])
 	wasActive := i == d.activeTab
 	d.tabs = slices.Delete(d.tabs, i, i+1)
 	if i < d.activeTab {
@@ -437,7 +466,7 @@ func (d *Dolphin) showStatus() {
 	tab := d.tabs[d.activeTab]
 	side := ""
 	switch {
-	case tab.loading:
+	case tab.loading && tab.url != downloadsName:
 		side = "Loading"
 	case len(d.tabs) > 1:
 		side = fmt.Sprintf("%d of %d", d.activeTab+1, len(d.tabs))
@@ -447,6 +476,31 @@ func (d *Dolphin) showStatus() {
 		mode = modeNames[tab.mode]
 	}
 	d.pod.SetStatus(mode, side)
+}
+
+func (d *Dolphin) handleCommand(command string) {
+	page, query, _ := strings.Cut(command, "?")
+	switch page {
+	case settingPath:
+		d.handleSetting(query)
+	case downloadsPath:
+		d.handleDownloadCommand(query)
+	case historyPath:
+		if query == clearHistory {
+			d.forgetVisits()
+			d.pod.Reload()
+		}
+	}
+}
+
+func (d *Dolphin) handleQuit(windowState string) {
+	d.saveVisits()
+	d.stopDownloads()
+	now := d.openPages()
+	if windowState != "" {
+		now.Window = windowState
+	}
+	d.saveSession(now)
 }
 
 func isBlank(url string) bool {

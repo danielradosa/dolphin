@@ -14,7 +14,6 @@ static const CGFloat maxTabWidth = 220;
 static const CGFloat closeWidth = 24;
 static const CGFloat plusWidth = 30;
 static const NSTimeInterval newTabClickLifetime = 2;
-static const NSUInteger maxRulesPerFilter = 100000;
 
 enum {
 	webKitCannotShowURL = 101,
@@ -151,7 +150,7 @@ static NSColor *errorColor(void) {
 @end
 
 @interface MacPod : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, WKNavigationDelegate,
-                             WKUIDelegate, WKScriptMessageHandler, WKURLSchemeHandler>
+                             WKUIDelegate, WKScriptMessageHandler, WKURLSchemeHandler, WKDownloadDelegate>
 @property(strong) NSWindow *window;
 @property(strong) FillView *addressBox;
 @property(strong) AddressField *urlBar;
@@ -167,14 +166,15 @@ static NSColor *errorColor(void) {
 @property(strong) NSMutableDictionary<NSNumber *, TabView *> *tabs;
 @property(strong) TabView *web;
 @property int lastTab;
+@property int lastUnnamedDownload;
 @property BOOL openingInBackground;
 @property NSTimeInterval newTabClick;
 @property(copy) NSString *cookies;
 @property BOOL saveHistory;
 @property(strong) WKContentRuleListStore *filterStore;
 @property(copy) NSString *filterID;
-@property(copy) NSArray<NSString *> *blockedDomains;
-@property(copy) NSArray<NSString *> *adSites;
+@property(copy) void (^filtersDone)(BOOL ok);
+@property(strong) NSMutableDictionary<NSNumber *, WKDownload *> *downloads;
 @property BOOL ready;
 @property BOOL typing;
 @property BOOL submitting;
@@ -184,11 +184,6 @@ static MacPod *pod;
 
 static NSString *text(const char *s) {
 	return [NSString stringWithUTF8String:s] ?: @"";
-}
-
-static NSArray<NSString *> *lines(const char *s) {
-	NSString *all = text(s);
-	return all.length > 0 ? [all componentsSeparatedByString:@"\n"] : @[];
 }
 
 static char *chars(NSString *s) {
@@ -278,6 +273,14 @@ static char *problemKind(NSError *error) {
 		default:
 			return "other";
 	}
+}
+
+static BOOL isAttachment(NSURLResponse *response) {
+	if (![response isKindOfClass:NSHTTPURLResponse.class]) {
+		return NO;
+	}
+	NSString *use = [(NSHTTPURLResponse *)response valueForHTTPHeaderField:@"Content-Disposition"];
+	return [use.lowercaseString hasPrefix:@"attachment"];
 }
 
 static BOOL sameOrigin(NSURL *a, NSURL *b) {
@@ -455,6 +458,7 @@ static void wipeSavedCookies(void) {
 
 	self.config = [self webConfiguration];
 	self.tabs = [NSMutableDictionary new];
+	self.downloads = [NSMutableDictionary new];
 	self.window.initialFirstResponder = self.urlBar;
 }
 
@@ -793,78 +797,89 @@ static void wipeSavedCookies(void) {
 }
 
 - (void)applyFilters:(void (^)(BOOL ok))done {
-	NSMutableSet *current = [NSMutableSet new];
+	self.filtersDone = done;
+	if (self.filterID.length == 0) {
+		[self useFilters:@[] complete:YES];
+		return;
+	}
+	[self.filterStore getAvailableContentRuleListIdentifiers:^(NSArray<NSString *> *names) {
+		NSArray<NSString *> *saved = [names filteredArrayUsingPredicate:
+			[NSPredicate predicateWithFormat:@"SELF BEGINSWITH %@", self.filterID]];
+		int parts = [saved.firstObject componentsSeparatedByString:@"-"].lastObject.intValue;
+		if (parts == 0 || saved.count != (NSUInteger)parts) {
+			[self prepareFilters];
+			return;
+		}
+		[self collectFilters:parts using:^(NSString *name, int part, void (^take)(WKContentRuleList *, NSError *)) {
+			[self.filterStore lookUpContentRuleListForIdentifier:name completionHandler:take];
+		} then:^(NSArray<WKContentRuleList *> *filters) {
+			if (filters.count == saved.count) {
+				[self useFilters:filters complete:YES];
+			} else {
+				[self prepareFilters];
+			}
+		}];
+	}];
+}
+
+- (void)prepareFilters {
+	if (!self.ready) {
+		[self.window makeFirstResponder:nil];
+	}
+	[self showMessage:@"Preparing the ad blocker, this takes a few seconds" isError:NO];
+	podPrepareRules();
+}
+
+- (void)compileFilters:(int)parts {
+	[self collectFilters:parts using:^(NSString *name, int part, void (^take)(WKContentRuleList *, NSError *)) {
+		char *rules = podRules(part);
+		[self.filterStore compileContentRuleListForIdentifier:name
+		                               encodedContentRuleList:text(rules)
+		                                    completionHandler:take];
+		free(rules);
+	} then:^(NSArray<WKContentRuleList *> *filters) {
+		[self useFilters:filters complete:filters.count == (NSUInteger)parts];
+	}];
+}
+
+- (void)collectFilters:(int)parts
+                 using:(void (^)(NSString *name, int part, void (^take)(WKContentRuleList *, NSError *)))find
+                  then:(void (^)(NSArray<WKContentRuleList *> *))done {
 	NSMutableArray<WKContentRuleList *> *filters = [NSMutableArray new];
 	dispatch_group_t group = dispatch_group_create();
-	for (NSUInteger start = 0; start < self.blockedDomains.count; start += maxRulesPerFilter) {
-		NSRange range = NSMakeRange(start, MIN(maxRulesPerFilter, self.blockedDomains.count - start));
-		NSString *name = [NSString stringWithFormat:@"%@-%lu", self.filterID, start];
-		[current addObject:name];
+	for (int part = 0; part < parts; part++) {
 		dispatch_group_enter(group);
-		[self filterNamed:name domains:range done:^(WKContentRuleList *filter, NSError *error) {
+		find([NSString stringWithFormat:@"%@-%d-%d", self.filterID, part, parts], part, ^(WKContentRuleList *filter, NSError *error) {
 			if (filter) {
 				[filters addObject:filter];
 			} else {
 				fprintf(stderr, "dolphin: ad blocker error: %s\n", error.localizedDescription.UTF8String);
 			}
 			dispatch_group_leave(group);
-		}];
+		});
 	}
-	dispatch_group_notify(group, dispatch_get_main_queue(), ^{
-		if (filters.count > 0 || current.count == 0) {
-			WKUserContentController *content = self.config.userContentController;
-			[content removeAllContentRuleLists];
-			for (WKContentRuleList *filter in filters) {
-				[content addContentRuleList:filter];
-			}
-			[self removeFiltersExcept:current];
-		}
-		done(filters.count == current.count);
-	});
+	dispatch_group_notify(group, dispatch_get_main_queue(), ^{ done(filters); });
 }
 
-- (void)filterNamed:(NSString *)name
-            domains:(NSRange)range
-               done:(void (^)(WKContentRuleList *, NSError *))done {
-	[self.filterStore lookUpContentRuleListForIdentifier:name completionHandler:^(WKContentRuleList *saved, NSError *error) {
-		if (saved) {
-			done(saved, nil);
-			return;
+- (void)useFilters:(NSArray<WKContentRuleList *> *)filters complete:(BOOL)complete {
+	if (filters.count > 0 || complete) {
+		WKUserContentController *content = self.config.userContentController;
+		[content removeAllContentRuleLists];
+		for (WKContentRuleList *filter in filters) {
+			[content addContentRuleList:filter];
 		}
-		[self showMessage:@"Preparing the ad blocker" isError:NO];
-		[self.filterStore compileContentRuleListForIdentifier:name
-		                               encodedContentRuleList:[self rulesForDomains:range]
-		                                    completionHandler:done];
-	}];
+		[self removeOldFilters];
+	}
+	void (^done)(BOOL) = self.filtersDone;
+	self.filtersDone = nil;
+	done(complete);
 }
 
-- (NSString *)rulesForDomains:(NSRange)range {
-	NSMutableArray *rules = [NSMutableArray arrayWithCapacity:range.length];
-	for (NSString *domain in [self.blockedDomains subarrayWithRange:range]) {
-		NSString *host = [domain stringByReplacingOccurrencesOfString:@"." withString:@"\\."];
-		[rules addObject:@{
-			@"trigger" : @{ @"url-filter" : [NSString stringWithFormat:@"^[^:]+://+([^:/]+\\.)?%@[:/]", host] },
-			@"action" : @{ @"type" : @"block" }
-		}];
-	}
-	if (self.adSites.count > 0) {
-		NSMutableArray *sites = [NSMutableArray new];
-		for (NSString *site in self.adSites) {
-			[sites addObject:[@"*" stringByAppendingString:site]];
-		}
-		[rules addObject:@{
-			@"trigger" : @{ @"url-filter" : @".*", @"if-domain" : sites },
-			@"action" : @{ @"type" : @"ignore-previous-rules" }
-		}];
-	}
-	NSData *json = [NSJSONSerialization dataWithJSONObject:rules options:0 error:nil];
-	return [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
-}
-
-- (void)removeFiltersExcept:(NSSet *)current {
+- (void)removeOldFilters {
+	NSString *current = self.filterID;
 	[self.filterStore getAvailableContentRuleListIdentifiers:^(NSArray<NSString *> *names) {
 		for (NSString *name in names) {
-			if (![current containsObject:name]) {
+			if (current.length == 0 || ![name hasPrefix:current]) {
 				[self.filterStore removeContentRuleListForIdentifier:name completionHandler:^(NSError *error) {}];
 			}
 		}
@@ -876,9 +891,8 @@ static void wipeSavedCookies(void) {
 }
 
 - (void)applicationWillTerminate:(NSNotification *)note {
-	if (!(self.window.styleMask & NSWindowStyleMaskFullScreen)) {
-		podWindowState(chars(self.window.stringWithSavedFrame));
-	}
+	BOOL fullScreen = (self.window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+	podQuit(chars(fullScreen ? @"" : self.window.stringWithSavedFrame));
 	if (!self.saveHistory) {
 		wipeVisitedSites();
 	}
@@ -995,8 +1009,13 @@ static void wipeSavedCookies(void) {
 	                    preferences:(WKWebpagePreferences *)preferences
 	                decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decide {
 	NSURL *url = action.request.URL;
-	if (podTakeSetting(chars(url.absoluteString))) {
+	if (podTakeCommand(chars(url.absoluteString))) {
 		decide(WKNavigationActionPolicyCancel, preferences);
+		return;
+	}
+	if (action.shouldPerformDownload) {
+		BOOL allowed = [self mayDownload:url];
+		decide(allowed ? WKNavigationActionPolicyDownload : WKNavigationActionPolicyCancel, preferences);
 		return;
 	}
 	BOOL commandClick = (action.modifierFlags & NSEventModifierFlagCommand) != 0;
@@ -1050,7 +1069,85 @@ static void wipeSavedCookies(void) {
 			return;
 		}
 	}
-	decide(response.canShowMIMEType ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+	if (response.canShowMIMEType && !isAttachment(response.response)) {
+		decide(WKNavigationResponsePolicyAllow);
+		return;
+	}
+	decide([self mayDownload:url] ? WKNavigationResponsePolicyDownload : WKNavigationResponsePolicyCancel);
+}
+
+- (BOOL)mayDownload:(NSURL *)url {
+	if ([url.scheme isEqualToString:@"http"] && podRequiresHTTPS(chars(url.absoluteString))) {
+		[self showMessage:@"Not downloaded, because the site only offers this file over http" isError:YES];
+		return NO;
+	}
+	return YES;
+}
+
+- (void)webView:(TabView *)web navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download {
+	[self take:download from:web];
+}
+
+- (void)webView:(TabView *)web navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download {
+	[self take:download from:web];
+}
+
+- (void)take:(WKDownload *)download from:(TabView *)web {
+	download.delegate = self;
+	self.downloads[@(--self.lastUnnamedDownload)] = download;
+	if (!web.pageURL && self.tabs.count > 1) {
+		int tab = web.tab;
+		dispatch_async(dispatch_get_main_queue(), ^{ podTabEvent("closed", tab); });
+	}
+}
+
+- (NSNumber *)numberOf:(WKDownload *)download {
+	return [self.downloads allKeysForObject:download].firstObject;
+}
+
+- (void)download:(WKDownload *)download
+	decideDestinationUsingResponse:(NSURLResponse *)response
+	             suggestedFilename:(NSString *)name
+	             completionHandler:(void (^)(NSURL *))done {
+	NSString *folder = [NSSearchPathForDirectoriesInDomains(NSDownloadsDirectory, NSUserDomainMask, YES) firstObject];
+	NSURL *url = download.originalRequest.URL ?: response.URL;
+	char *path;
+	int number = podStartDownload(chars(url.absoluteString), chars(name), chars(folder), &path);
+	NSNumber *unnamed = [self numberOf:download];
+	if (unnamed) {
+		[self.downloads removeObjectForKey:unnamed];
+	}
+	self.downloads[@(number)] = download;
+	done([NSURL fileURLWithPath:text(path)]);
+	free(path);
+}
+
+- (void)download:(WKDownload *)download
+	willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+	                newRequest:(NSURLRequest *)request
+	           decisionHandler:(void (^)(WKDownloadRedirectPolicy))decide {
+	decide([self mayDownload:request.URL] ? WKDownloadRedirectPolicyAllow : WKDownloadRedirectPolicyCancel);
+}
+
+- (void)downloadDidFinish:(WKDownload *)download {
+	[self end:download problem:@""];
+}
+
+- (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)data {
+	[self end:download problem:error.localizedDescription ?: @"The connection was lost."];
+}
+
+- (void)end:(WKDownload *)download problem:(NSString *)problem {
+	NSNumber *number = [self numberOf:download];
+	if (!number) {
+		return;
+	}
+	[self.downloads removeObjectForKey:number];
+	if (number.intValue > 0) {
+		podDownloadEnded(number.intValue, download.progress.completedUnitCount, chars(problem));
+	} else if (problem.length > 0) {
+		[self showMessage:[@"Could not download the file. " stringByAppendingString:problem] isError:YES];
+	}
 }
 
 - (void)webView:(TabView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
@@ -1266,15 +1363,37 @@ void podSetPageScript(const char *script) {
 		                                    inContentWorld:WKContentWorld.pageWorld]];
 }
 
-void podSetFilters(const char *dir, const char *filterID, const char *domains, const char *allowed) {
+void podSetFilters(const char *dir, const char *filterID) {
 	pod.filterStore = [WKContentRuleListStore storeWithURL:[NSURL fileURLWithPath:text(dir) isDirectory:YES]];
 	pod.filterID = text(filterID);
-	pod.blockedDomains = lines(domains);
-	pod.adSites = lines(allowed);
 }
 
 void podApplyFilters(void) {
 	[pod applyFilters:^(BOOL ok) { podTabEvent(ok ? "filters_ready" : "filters_failed", 0); }];
+}
+
+void podCompileFilters(int parts) {
+	[pod compileFilters:parts];
+}
+
+void podDownloadSize(int number, int64_t *received, int64_t *total) {
+	NSProgress *progress = pod.downloads[@(number)].progress;
+	*received = progress.completedUnitCount;
+	*total = progress.totalUnitCount;
+}
+
+void podStopDownload(int number) {
+	WKDownload *download = pod.downloads[@(number)];
+	[pod.downloads removeObjectForKey:@(number)];
+	[download cancel:nil];
+}
+
+void podOpenFile(const char *path) {
+	[NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:text(path)]];
+}
+
+void podShowFile(const char *path) {
+	[NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:text(path)] ]];
 }
 
 void podWake(void) {

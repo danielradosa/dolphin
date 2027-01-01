@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -33,7 +34,7 @@ func Locate(input string, tide Tide, buoys map[string]string) string {
 
 	if !strings.ContainsAny(input, " \t") {
 		if strings.HasPrefix(lower, ownPrefix) {
-			if lower == blankName || lower == settingsName {
+			if slices.Contains(openPages, lower) {
 				return lower
 			}
 			return ownPrefix + noPagePath

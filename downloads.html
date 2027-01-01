@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+{{template "look"}}
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'{{if .Running}}; script-src 'unsafe-inline'{{end}}">
+<title>Downloads</title>
+<main>
+{{range .Downloads}}
+<div class="row head">
+  <span class="name">{{.Name}}<small>{{.Status}}</small></span>
+  <span class="links">
+    {{if .Running}}<a href="downloads?stop={{.ID}}">Stop</a>{{end}}
+    {{if .Here}}<a href="downloads?open={{.ID}}">Open</a> <a href="downloads?show={{.ID}}">Show in folder</a>{{end}}
+    {{with .Retry}}<a href="{{.}}">Download again</a>{{end}}
+  </span>
+</div>
+{{else}}
+<p>No downloads yet. Files go to your Downloads folder.</p>
+{{end}}
+{{if .CanClear}}<p><a href="downloads?clear">Clear this list</a>. The files stay where they are.</p>{{end}}
+</main>
+{{if .Running}}
+<script>
+  setInterval(() => {
+    const showsHints = document.documentElement.lastElementChild !== document.body;
+    if (!showsHints && !document.querySelector(":focus-visible")) location.reload();
+  }, 1000);
+</script>
+{{end}}

@@ -9,25 +9,34 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
 	blankPage = "about:blank"
 
-	ownPrefix    = "dolphin:"
-	blankPath    = "blank"
-	settingsPath = "settings"
-	noSearchPath = "no-search"
-	noPagePath   = "no-page"
-	badPath      = "bad-address"
+	ownPrefix     = "dolphin:"
+	blankPath     = "blank"
+	settingsPath  = "settings"
+	historyPath   = "history"
+	downloadsPath = "downloads"
+	noSearchPath  = "no-search"
+	noPagePath    = "no-page"
+	badPath       = "bad-address"
+	settingPath   = "set"
 
-	blankName    = ownPrefix + blankPath
-	settingsName = ownPrefix + settingsPath
+	blankName     = ownPrefix + blankPath
+	settingsName  = ownPrefix + settingsPath
+	historyName   = ownPrefix + historyPath
+	downloadsName = ownPrefix + downloadsPath
 )
 
-var ownPaths = []string{blankPath, settingsPath, noSearchPath, noPagePath, badPath}
+var (
+	ownPaths  = []string{blankPath, settingsPath, historyPath, downloadsPath, noSearchPath, noPagePath, badPath}
+	openPages = []string{blankName, settingsName, historyName, downloadsName}
+)
 
-//go:embed look.html start.html settings.html problem.html
+//go:embed look.html start.html settings.html history.html downloads.html problem.html
 var pageFiles embed.FS
 
 var pageTemplates = template.Must(template.ParseFS(pageFiles, "*.html"))
@@ -61,7 +70,7 @@ var noSearchProblem = problem{
 
 var noPageProblem = problem{
 	Title:      "Dolphin has no such page",
-	Text:       "Its own pages are dolphin:blank and dolphin:settings.",
+	Text:       "Its own pages are dolphin:blank, dolphin:settings, dolphin:history and dolphin:downloads.",
 	InSettings: true,
 }
 
@@ -96,6 +105,10 @@ func (d *Dolphin) page(address string) string {
 		return render("start.html", d.startPage())
 	case settingsPath:
 		return render("settings.html", d.settingsPage())
+	case historyPath:
+		return render("history.html", d.historyPage(time.Now()))
+	case downloadsPath:
+		return render("downloads.html", d.downloadsPage(time.Now()))
 	case noSearchPath:
 		return render("problem.html", noSearchProblem)
 	case badPath:
@@ -107,12 +120,12 @@ func (d *Dolphin) page(address string) string {
 func (d *Dolphin) startPage() startPage {
 	page := startPage{
 		NoSearch:  d.tide.DefaultSearch == "",
-		NoFilters: d.tide.Adblock && d.blocked == 0 && !d.updating,
+		NoFilters: d.tide.Adblock && d.blocks == "" && !d.updating,
 	}
 	for _, name := range slices.Sorted(maps.Keys(d.buoys)) {
 		address := d.buoys[name]
 		link := ""
-		if address == blankName || address == settingsName {
+		if slices.Contains(openPages, address) {
 			link = strings.TrimPrefix(address, ownPrefix)
 		} else if isWeb(address) {
 			link = address
@@ -142,6 +155,11 @@ func (d *Dolphin) nameOf(address string) string {
 		path = noPagePath
 	}
 	return ownPrefix + path
+}
+
+func commandIn(address, pages string) (string, bool) {
+	command, ok := strings.CutPrefix(address, pages)
+	return command, ok && strings.Contains(command, "?")
 }
 
 func isOwn(address string) bool {

@@ -7,13 +7,19 @@ package main
 #cgo darwin LDFLAGS: -framework Cocoa -framework WebKit
 #cgo linux pkg-config: gtk4 webkitgtk-6.0
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const char *windowState);
 void podSetKeys(const char *script);
 void podSetPageScript(const char *script);
-void podSetFilters(const char *dir, const char *id, const char *domains, const char *allowed);
+void podSetFilters(const char *dir, const char *id);
 void podApplyFilters(void);
+void podCompileFilters(int parts);
+void podDownloadSize(int id, int64_t *received, int64_t *total);
+void podStopDownload(int id);
+void podOpenFile(const char *path);
+void podShowFile(const char *path);
 void podWake(void);
 void podRun(void);
 int podNewTab(void);
@@ -34,14 +40,16 @@ void podSetTitle(const char *title);
 import "C"
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"strings"
 	"sync"
 	"unsafe"
 )
 
-const pagePrefix = "dolphin://"
+const (
+	pagePrefix     = "dolphin://"
+	checksRequests = false
+)
 
 const sendToWebKit = `action => webkit.messageHandlers.dolphin.postMessage(action),
   mode => webkit.messageHandlers.dolphin.postMessage("mode_" + mode),
@@ -50,6 +58,8 @@ const sendToWebKit = `action => webkit.messageHandlers.dolphin.postMessage(actio
 type webkitPod struct {
 	opts        PodOptions
 	whistles    Whistles
+	blocks      BlockList
+	rules       []string
 	filtersDone func(ok bool)
 	queueLock   sync.Mutex
 	queue       []func()
@@ -64,7 +74,7 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 			withCString(opts.WindowState, func(state *C.char) { C.podCreate(dir, cookies, C.bool(opts.SaveHistory), state) })
 		})
 	})
-	activePod.setFilters(opts.BlockedDomains)
+	activePod.setFilters(opts.BlockList)
 	if opts.KeyScript != nil {
 		withCString(opts.KeyScript(sendToWebKit), func(script *C.char) { C.podSetKeys(script) })
 	}
@@ -74,23 +84,33 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 	return activePod, nil
 }
 
-func (p *webkitPod) setFilters(blocked []string) {
-	domains := strings.Join(blocked, "\n")
-	allowed := strings.Join(p.opts.AllowAds, "\n")
-	id := fmt.Sprintf("%x", sha256.Sum256([]byte(domains+"\n\n"+allowed)))
+func (p *webkitPod) setFilters(list BlockList) {
+	p.blocks = list
 	withCString(p.opts.FiltersDir, func(dir *C.char) {
-		withCString(id, func(id *C.char) {
-			withCString(domains, func(domains *C.char) {
-				withCString(allowed, func(allowed *C.char) { C.podSetFilters(dir, id, domains, allowed) })
-			})
-		})
+		withCString(list.ID, func(id *C.char) { C.podSetFilters(dir, id) })
 	})
 }
 
-func (p *webkitPod) SetBlockedDomains(domains []string, done func(ok bool)) {
+func (p *webkitPod) SetBlockList(list BlockList, done func(ok bool)) {
 	p.filtersDone = done
-	p.setFilters(domains)
+	p.setFilters(list)
 	C.podApplyFilters()
+}
+
+func (p *webkitPod) DownloadProgress(id int) (int64, int64) {
+	var received, total C.int64_t
+	C.podDownloadSize(C.int(id), &received, &total)
+	return int64(received), int64(total)
+}
+
+func (p *webkitPod) StopDownload(id int) { C.podStopDownload(C.int(id)) }
+
+func (p *webkitPod) OpenFile(path string) {
+	withCString(path, func(c *C.char) { C.podOpenFile(c) })
+}
+
+func (p *webkitPod) ShowFile(path string) {
+	withCString(path, func(c *C.char) { C.podShowFile(c) })
 }
 
 func (p *webkitPod) Later(f func()) {
@@ -196,6 +216,7 @@ func podIsBlank(url *C.char) C.bool {
 
 //export podProblemPage
 func podProblemPage(kind, url, detail *C.char, status C.int, needsHTTP C.bool) *C.char {
+	activePod.whistles.OnProblem(C.GoString(url))
 	return C.CString(problemPage(trouble{
 		kind:      C.GoString(kind),
 		address:   C.GoString(url),
@@ -205,18 +226,48 @@ func podProblemPage(kind, url, detail *C.char, status C.int, needsHTTP C.bool) *
 	}))
 }
 
-//export podWindowState
-func podWindowState(state *C.char) {
-	activePod.whistles.OnWindowState(C.GoString(state))
+//export podQuit
+func podQuit(windowState *C.char) {
+	activePod.whistles.OnQuit(C.GoString(windowState))
 }
 
-//export podTakeSetting
-func podTakeSetting(url *C.char) C.bool {
-	query, ok := strings.CutPrefix(C.GoString(url), activePod.opts.Pages+"set?")
+//export podTakeCommand
+func podTakeCommand(url *C.char) C.bool {
+	command, ok := commandIn(C.GoString(url), activePod.opts.Pages)
 	if ok {
-		activePod.whistles.OnSetting(query)
+		activePod.Later(func() { activePod.whistles.OnCommand(command) })
 	}
 	return C.bool(ok)
+}
+
+//export podPrepareRules
+func podPrepareRules() {
+	makeRules := activePod.blocks.Rules
+	go func() {
+		rules := makeRules()
+		activePod.Later(func() {
+			activePod.rules = rules
+			C.podCompileFilters(C.int(len(rules)))
+			activePod.rules = nil
+		})
+	}()
+}
+
+//export podRules
+func podRules(part C.int) *C.char {
+	return C.CString(activePod.rules[part])
+}
+
+//export podStartDownload
+func podStartDownload(url, name, folder *C.char, path **C.char) C.int {
+	id, place := activePod.whistles.OnDownload(C.GoString(url), C.GoString(name), C.GoString(folder))
+	*path = C.CString(place)
+	return C.int(id)
+}
+
+//export podDownloadEnded
+func podDownloadEnded(id C.int, size C.int64_t, problem *C.char) {
+	activePod.whistles.OnDownloadEnd(int(id), int64(size), C.GoString(problem))
 }
 
 //export podSubmitURL

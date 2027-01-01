@@ -19,7 +19,6 @@ enum {
 	maxTabWidth = 220,
 	plusWidth = 30,
 	maxUpgrades = 5,
-	maxRulesPerFilter = 100000,
 	firstErrorStatus = 400,
 	webKitContentBlocked = 104,
 	firstDigitKey = 10,
@@ -59,10 +58,10 @@ static struct {
 	char *mode, *keyScript, *pageScript;
 	WebKitUserContentFilterStore *filterStore;
 	char *filterID;
-	char **blockedDomains, **adSites;
 	GPtrArray *filters, *newFilters;
-	guint nextRule;
-	gboolean filterFailed;
+	GHashTable *downloads;
+	int pendingFilters;
+	gboolean compilingFilters, filterFailed;
 	FiltersDone filtersDone;
 	gboolean ready, closing, editing, typing, submitting, settingText, saveHistory;
 } pod;
@@ -430,7 +429,7 @@ static gboolean windowClosed(GtkWindow *window, gpointer data) {
 	int width, height;
 	gtk_window_get_default_size(window, &width, &height);
 	char *state = g_strdup_printf("%d %d %d", width, height, gtk_window_is_maximized(window));
-	podWindowState(state);
+	podQuit(state);
 	g_free(state);
 	gtk_widget_set_visible(pod.window, FALSE);
 	g_main_loop_quit(pod.loop);
@@ -721,7 +720,7 @@ static gboolean decideNavigation(Tab *tab, WebKitPolicyDecision *decision) {
 		webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
 	WebKitURIRequest *request = webkit_navigation_action_get_request(action);
 	const char *url = webkit_uri_request_get_uri(request);
-	if (podTakeSetting(chars(url))) {
+	if (podTakeCommand(chars(url))) {
 		webkit_policy_decision_ignore(decision);
 		return TRUE;
 	}
@@ -750,12 +749,18 @@ static gboolean decideNavigation(Tab *tab, WebKitPolicyDecision *decision) {
 	return FALSE;
 }
 
+static gboolean isAttachment(WebKitURIResponse *response) {
+	SoupMessageHeaders *headers = webkit_uri_response_get_http_headers(response);
+	const char *use = headers ? soup_message_headers_get_one(headers, "Content-Disposition") : NULL;
+	return use && g_ascii_strncasecmp(use, "attachment", strlen("attachment")) == 0;
+}
+
 static gboolean decideResponse(Tab *tab, WebKitPolicyDecision *decision) {
 	WebKitResponsePolicyDecision *answer = WEBKIT_RESPONSE_POLICY_DECISION(decision);
 	gboolean canShow = webkit_response_policy_decision_is_mime_type_supported(answer);
+	WebKitURIResponse *response = webkit_response_policy_decision_get_response(answer);
+	const char *url = webkit_uri_response_get_uri(response);
 	if (webkit_response_policy_decision_is_main_frame_main_resource(answer)) {
-		WebKitURIResponse *response = webkit_response_policy_decision_get_response(answer);
-		const char *url = webkit_uri_response_get_uri(response);
 		tab->status = webkit_uri_response_get_status_code(response);
 		if (!canShow && tab->status >= firstErrorStatus) {
 			webkit_policy_decision_ignore(decision);
@@ -763,10 +768,13 @@ static gboolean decideResponse(Tab *tab, WebKitPolicyDecision *decision) {
 			return TRUE;
 		}
 	}
-	if (canShow) {
+	if (canShow && !isAttachment(response)) {
 		webkit_policy_decision_use(decision);
-	} else {
+	} else if (mustUpgrade(url)) {
+		podShowMessage("Not downloaded, because the site only offers this file over http", true);
 		webkit_policy_decision_ignore(decision);
+	} else {
+		webkit_policy_decision_download(decision);
 	}
 	return TRUE;
 }
@@ -921,7 +929,7 @@ static void oldFilterRemoved(GObject *store, GAsyncResult *result, gpointer data
 static void oldFiltersListed(GObject *store, GAsyncResult *result, gpointer data) {
 	char **names = webkit_user_content_filter_store_fetch_identifiers_finish(WEBKIT_USER_CONTENT_FILTER_STORE(store), result);
 	for (char **name = names; name && *name; name++) {
-		if (!g_str_has_prefix(*name, pod.filterID)) {
+		if (!*pod.filterID || !g_str_has_prefix(*name, pod.filterID)) {
 			webkit_user_content_filter_store_remove(WEBKIT_USER_CONTENT_FILTER_STORE(store), *name, NULL, oldFilterRemoved, NULL);
 		}
 	}
@@ -944,7 +952,15 @@ static void finishFilters(void) {
 	pod.filtersDone(!pod.filterFailed);
 }
 
-static void loadNextFilter(void);
+static void prepareFilters(void) {
+	g_clear_pointer(&pod.newFilters, g_ptr_array_unref);
+	if (!pod.ready) {
+		gtk_window_set_focus(GTK_WINDOW(pod.window), NULL);
+		pod.editing = FALSE;
+	}
+	podShowMessage("Preparing the ad blocker, this takes a few seconds", false);
+	podPrepareRules();
+}
 
 static void takeFilter(WebKitUserContentFilter *filter) {
 	if (filter) {
@@ -952,8 +968,14 @@ static void takeFilter(WebKitUserContentFilter *filter) {
 	} else {
 		pod.filterFailed = TRUE;
 	}
-	pod.nextRule += maxRulesPerFilter;
-	loadNextFilter();
+	if (--pod.pendingFilters > 0) {
+		return;
+	}
+	if (pod.filterFailed && !pod.compilingFilters) {
+		prepareFilters();
+	} else {
+		finishFilters();
+	}
 }
 
 static void filterSaved(GObject *store, GAsyncResult *result, gpointer data) {
@@ -967,71 +989,57 @@ static void filterSaved(GObject *store, GAsyncResult *result, gpointer data) {
 	takeFilter(filter);
 }
 
-static void appendEscaped(GString *rules, const char *domain) {
-	for (const char *c = domain; *c; c++) {
-		if (*c == '.') {
-			g_string_append(rules, "\\\\.");
-		} else {
-			g_string_append_c(rules, *c);
-		}
-	}
-}
-
-static GBytes *rulesFrom(guint start) {
-	guint end = MIN(start + maxRulesPerFilter, g_strv_length(pod.blockedDomains));
-	GString *rules = g_string_new("[");
-	for (guint i = start; i < end; i++) {
-		g_string_append(rules, i > start ? "," : "");
-		g_string_append(rules, "{\"trigger\":{\"url-filter\":\"^[^:]+://+([^:/]+\\\\.)?");
-		appendEscaped(rules, pod.blockedDomains[i]);
-		g_string_append(rules, "[:/]\"},\"action\":{\"type\":\"block\"}}");
-	}
-	if (pod.adSites[0]) {
-		g_string_append(rules, ",{\"trigger\":{\"url-filter\":\".*\",\"if-domain\":[");
-		for (char **site = pod.adSites; *site; site++) {
-			g_string_append_printf(rules, "%s\"*%s\"", site > pod.adSites ? "," : "", *site);
-		}
-		g_string_append(rules, "]},\"action\":{\"type\":\"ignore-previous-rules\"}}");
-	}
-	g_string_append_c(rules, ']');
-	return g_string_free_to_bytes(rules);
-}
-
-static char *filterName(void) {
-	return g_strdup_printf("%s-%u", pod.filterID, pod.nextRule);
-}
-
 static void filterLoaded(GObject *store, GAsyncResult *result, gpointer data) {
-	WebKitUserContentFilter *filter =
-		webkit_user_content_filter_store_load_finish(WEBKIT_USER_CONTENT_FILTER_STORE(store), result, NULL);
-	if (filter) {
-		takeFilter(filter);
-		return;
-	}
-	podShowMessage("Preparing the ad blocker", false);
-	char *name = filterName();
-	GBytes *rules = rulesFrom(pod.nextRule);
-	webkit_user_content_filter_store_save(pod.filterStore, name, rules, NULL, filterSaved, NULL);
-	g_bytes_unref(rules);
-	g_free(name);
+	takeFilter(webkit_user_content_filter_store_load_finish(WEBKIT_USER_CONTENT_FILTER_STORE(store), result, NULL));
 }
 
-static void loadNextFilter(void) {
-	if (pod.nextRule >= g_strv_length(pod.blockedDomains)) {
+static void collectFilters(int parts, gboolean compile) {
+	pod.newFilters = g_ptr_array_new_with_free_func((GDestroyNotify)webkit_user_content_filter_unref);
+	pod.pendingFilters = parts;
+	pod.compilingFilters = compile;
+	pod.filterFailed = FALSE;
+	if (parts == 0) {
 		finishFilters();
 		return;
 	}
-	char *name = filterName();
-	webkit_user_content_filter_store_load(pod.filterStore, name, NULL, filterLoaded, NULL);
-	g_free(name);
+	for (int part = 0; part < parts; part++) {
+		char *name = g_strdup_printf("%s-%d-%d", pod.filterID, part, parts);
+		if (compile) {
+			char *rules = podRules(part);
+			GBytes *source = g_bytes_new_with_free_func(rules, strlen(rules), free, rules);
+			webkit_user_content_filter_store_save(pod.filterStore, name, source, NULL, filterSaved, NULL);
+			g_bytes_unref(source);
+		} else {
+			webkit_user_content_filter_store_load(pod.filterStore, name, NULL, filterLoaded, NULL);
+		}
+		g_free(name);
+	}
+}
+
+static void savedFiltersListed(GObject *store, GAsyncResult *result, gpointer data) {
+	char **names = webkit_user_content_filter_store_fetch_identifiers_finish(WEBKIT_USER_CONTENT_FILTER_STORE(store), result);
+	int parts = 0, found = 0;
+	for (char **name = names; name && *name; name++) {
+		if (g_str_has_prefix(*name, pod.filterID)) {
+			parts = atoi(strrchr(*name, '-') + 1);
+			found++;
+		}
+	}
+	g_strfreev(names);
+	if (parts > 0 && found == parts) {
+		collectFilters(parts, FALSE);
+	} else {
+		prepareFilters();
+	}
 }
 
 static void applyFilters(FiltersDone done) {
-	pod.newFilters = g_ptr_array_new_with_free_func((GDestroyNotify)webkit_user_content_filter_unref);
-	pod.nextRule = 0;
-	pod.filterFailed = FALSE;
 	pod.filtersDone = done;
-	loadNextFilter();
+	if (!*pod.filterID) {
+		collectFilters(0, FALSE);
+		return;
+	}
+	webkit_user_content_filter_store_fetch_identifiers(pod.filterStore, NULL, savedFiltersListed, NULL);
 }
 
 static void becomeReady(gboolean ok) {
@@ -1042,6 +1050,57 @@ static void becomeReady(gboolean ok) {
 
 static void reportFilters(gboolean ok) {
 	podTabEvent(ok ? "filters_ready" : "filters_failed", 0);
+}
+
+static gboolean placeDownload(WebKitDownload *download, const char *name, gpointer data) {
+	const char *known = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+	char *folder = known ? g_strdup(known) : g_build_filename(g_get_home_dir(), "Downloads", NULL);
+	char *path;
+	int number = podStartDownload(chars(webkit_uri_request_get_uri(webkit_download_get_request(download))), chars(name),
+	                              folder, &path);
+	g_free(folder);
+	g_object_set_data(G_OBJECT(download), "number", GINT_TO_POINTER(number));
+	g_hash_table_insert(pod.downloads, GINT_TO_POINTER(number), g_object_ref(download));
+	webkit_download_set_destination(download, path);
+	free(path);
+	return TRUE;
+}
+
+static void endDownload(WebKitDownload *download, const char *problem) {
+	gpointer number = g_object_get_data(G_OBJECT(download), "number");
+	if (g_hash_table_contains(pod.downloads, number)) {
+		gint64 size = (gint64)webkit_download_get_received_data_length(download);
+		g_hash_table_remove(pod.downloads, number);
+		podDownloadEnded(GPOINTER_TO_INT(number), size, chars(problem));
+	} else if (!number && *problem) {
+		char *words = g_strconcat("Could not download the file. ", problem, NULL);
+		podShowMessage(words, true);
+		g_free(words);
+	}
+}
+
+static void downloadFailed(WebKitDownload *download, GError *error, gpointer data) {
+	endDownload(download, error->message);
+}
+
+static void downloadFinished(WebKitDownload *download, gpointer data) {
+	endDownload(download, "");
+}
+
+static void downloadStarted(WebKitNetworkSession *session, WebKitDownload *download, gpointer data) {
+	g_signal_connect(download, "decide-destination", G_CALLBACK(placeDownload), NULL);
+	g_signal_connect(download, "failed", G_CALLBACK(downloadFailed), NULL);
+	g_signal_connect(download, "finished", G_CALLBACK(downloadFinished), NULL);
+
+	WebKitWebView *web = webkit_download_get_web_view(download);
+	GHashTableIter tabs;
+	gpointer tab;
+	g_hash_table_iter_init(&tabs, pod.tabs);
+	while (web && g_hash_table_size(pod.tabs) > 1 && g_hash_table_iter_next(&tabs, NULL, &tab)) {
+		if (((Tab *)tab)->web == web && !((Tab *)tab)->pageURL) {
+			later(((Tab *)tab)->id, "closed", NULL);
+		}
+	}
 }
 
 static gboolean start(gpointer data) {
@@ -1106,6 +1165,7 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const
 	pod.loop = g_main_loop_new(NULL, FALSE);
 	pod.tabs = g_hash_table_new(NULL, NULL);
 	pod.filters = g_ptr_array_new_with_free_func((GDestroyNotify)webkit_user_content_filter_unref);
+	pod.downloads = g_hash_table_new_full(NULL, NULL, NULL, g_object_unref);
 	pod.mode = g_strdup("");
 
 	pod.css = gtk_css_provider_new();
@@ -1122,6 +1182,7 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const
 		g_object_unref(saved);
 	}
 	openSession(dataDir, cookies);
+	g_signal_connect(pod.session, "download-started", G_CALLBACK(downloadStarted), NULL);
 	webkit_web_context_register_uri_scheme(webkit_web_context_get_default(), "dolphin", ownPageRequested, NULL, NULL);
 	pod.settings = webkit_settings_new();
 	webkit_settings_set_enable_back_forward_navigation_gestures(pod.settings, TRUE);
@@ -1143,19 +1204,55 @@ void podSetPageScript(const char *script) {
 	pod.pageScript = g_strdup(script);
 }
 
-void podSetFilters(const char *dir, const char *filterID, const char *domains, const char *allowed) {
+void podSetFilters(const char *dir, const char *filterID) {
 	g_clear_object(&pod.filterStore);
 	pod.filterStore = webkit_user_content_filter_store_new(dir);
 	g_free(pod.filterID);
 	pod.filterID = g_strdup(filterID);
-	g_strfreev(pod.blockedDomains);
-	pod.blockedDomains = g_strsplit(domains, "\n", -1);
-	g_strfreev(pod.adSites);
-	pod.adSites = g_strsplit(allowed, "\n", -1);
 }
 
 void podApplyFilters(void) {
 	applyFilters(reportFilters);
+}
+
+void podCompileFilters(int parts) {
+	collectFilters(parts, TRUE);
+}
+
+void podDownloadSize(int number, int64_t *received, int64_t *total) {
+	WebKitDownload *download = g_hash_table_lookup(pod.downloads, GINT_TO_POINTER(number));
+	WebKitURIResponse *response = download ? webkit_download_get_response(download) : NULL;
+	*received = download ? (int64_t)webkit_download_get_received_data_length(download) : 0;
+	*total = response ? (int64_t)webkit_uri_response_get_content_length(response) : 0;
+}
+
+void podStopDownload(int number) {
+	WebKitDownload *download = g_hash_table_lookup(pod.downloads, GINT_TO_POINTER(number));
+	if (download) {
+		g_object_ref(download);
+		g_hash_table_remove(pod.downloads, GINT_TO_POINTER(number));
+		webkit_download_cancel(download);
+		g_object_unref(download);
+	}
+}
+
+static GtkFileLauncher *launcherFor(const char *path) {
+	GFile *file = g_file_new_for_path(path);
+	GtkFileLauncher *launcher = gtk_file_launcher_new(file);
+	g_object_unref(file);
+	return launcher;
+}
+
+void podOpenFile(const char *path) {
+	GtkFileLauncher *launcher = launcherFor(path);
+	gtk_file_launcher_launch(launcher, GTK_WINDOW(pod.window), NULL, NULL, NULL);
+	g_object_unref(launcher);
+}
+
+void podShowFile(const char *path) {
+	GtkFileLauncher *launcher = launcherFor(path);
+	gtk_file_launcher_open_containing_folder(launcher, GTK_WINDOW(pod.window), NULL, NULL, NULL);
+	g_object_unref(launcher);
 }
 
 void podWake(void) {

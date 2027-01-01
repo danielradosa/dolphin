@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+{{template "look"}}
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>History</title>
+<main>
+{{range .Days}}
+<h2>{{.Name}}</h2>
+{{range .Visits}}
+<a class="row head" href="{{.Address}}"><span class="name">{{.Name}}<small class="cut">{{.Address}}</small></span><output>{{.Clock}}</output></a>
+{{end}}
+{{end}}
+{{if .Off}}
+<p>Dolphin does not keep the pages you visit. To change that, turn on "Keep visited pages" in the <a href="settings">settings</a>.</p>
+{{else if .Days}}
+<p>{{if .HasMore}}These are the last 1000 pages. Older ones are in the file. {{end}}Saved in {{.File}}.</p>
+<details><summary>Clear history</summary><p><a href="history?clear">Delete all visited pages</a></p></details>
+{{else}}
+<p>No pages yet.</p>
+{{end}}
+</main>

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	_ "embed"
 	"errors"
@@ -16,42 +17,131 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
-	defaultList = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.plus.txt"
-	maxListSize = 64 << 20
-	maxListAge  = 7 * 24 * time.Hour
+	defaultList     = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.plus.txt"
+	maxListSize     = 64 << 20
+	maxListAge      = 7 * 24 * time.Hour
+	maxRulesPerPart = 100000
+	rulesVersion    = 1
+	listDateFormat  = "02 Jan 2006 15:04 MST"
 )
 
 //go:embed youtube.js
 var youtubeScript string
 
+//go:embed filters/pro.plus.txt.gz
+var builtInList []byte
+
 type Skimmer struct {
 	tide    Tide
-	blocked map[string]struct{}
+	blocked func() map[string]struct{}
 }
 
-func LoadSkimmer(dir string, tide Tide) *Skimmer {
-	s := &Skimmer{tide: tide, blocked: make(map[string]struct{})}
-	if !tide.Adblock {
-		return s
+type BlockList struct {
+	ID       string
+	AllowAds []string
+	Rules    func() []string
+}
+
+type listSource struct {
+	address string
+	path    string
+	date    time.Time
+	size    int64
+}
+
+func NewSkimmer(dir string, tide Tide) *Skimmer {
+	return &Skimmer{tide: tide, blocked: sync.OnceValue(func() map[string]struct{} { return readLists(dir, tide) })}
+}
+
+func NewBlockList(dir string, tide Tide) BlockList {
+	return BlockList{
+		ID:       blockListID(dir, tide),
+		AllowAds: tide.adSites(),
+		Rules:    func() []string { return tide.rulesFor(tide.withoutRepeats(readLists(dir, tide))) },
 	}
-	for _, list := range tide.lists() {
-		data, err := os.ReadFile(listFile(dir, list))
-		if os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr, "dolphin: %s is not downloaded yet, type :filters in the address bar\n", list)
-			continue
+}
+
+func blockListID(dir string, tide Tide) string {
+	sources := tide.sources(dir)
+	if len(sources) == 0 {
+		return ""
+	}
+	sum := sha256.New()
+	fmt.Fprintln(sum, rulesVersion, tide.adSites())
+	for _, source := range sources {
+		fmt.Fprintln(sum, source.address, source.path == "", source.size, source.date.UnixNano())
+	}
+	return fmt.Sprintf("%x", sum.Sum(nil))
+}
+
+func (t Tide) sources(dir string) []listSource {
+	if !t.Adblock {
+		return nil
+	}
+	var sources []listSource
+	for _, list := range t.lists() {
+		if source, ok := findList(dir, list); ok {
+			sources = append(sources, source)
 		}
+	}
+	return sources
+}
+
+func findList(dir, list string) (listSource, bool) {
+	path := listFile(dir, list)
+	info, err := os.Stat(path)
+	if list == defaultList {
+		if date := builtInDate(); err != nil || info.ModTime().Before(date) {
+			return listSource{address: list, date: date, size: int64(len(builtInList))}, true
+		}
+	}
+	if err != nil {
+		return listSource{}, false
+	}
+	return listSource{address: list, path: path, date: info.ModTime(), size: info.Size()}, true
+}
+
+var builtInDate = sync.OnceValue(func() time.Time {
+	list, err := listSource{}.open()
+	if err != nil {
+		return time.Time{}
+	}
+	defer list.Close()
+	scanner := bufio.NewScanner(list)
+	for scanner.Scan() && !strings.HasPrefix(scanner.Text(), "||") {
+		if text, ok := strings.CutPrefix(scanner.Text(), "! Last modified: "); ok {
+			date, _ := time.Parse(listDateFormat, text)
+			return date
+		}
+	}
+	return time.Time{}
+})
+
+func (s listSource) open() (io.ReadCloser, error) {
+	if s.path == "" {
+		return gzip.NewReader(bytes.NewReader(builtInList))
+	}
+	return os.Open(s.path)
+}
+
+func readLists(dir string, tide Tide) map[string]struct{} {
+	blocked := make(map[string]struct{})
+	for _, source := range tide.sources(dir) {
+		list, err := source.open()
 		if err == nil {
-			err = readHosts(data, s.blocked)
+			err = readHosts(list, blocked)
+			list.Close()
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "dolphin: blocklist error:", err)
 		}
 	}
-	return s
+	return blocked
 }
 
 func (s *Skimmer) RequiresHTTPS(rawURL string) bool {
@@ -60,7 +150,7 @@ func (s *Skimmer) RequiresHTTPS(rawURL string) bool {
 
 func (s *Skimmer) ShouldBlock(rawURL, pageURL string) bool {
 	host := siteOf(rawURL)
-	return isWeb(rawURL) && covers(s.blocked, host) && !covers(s.tide.AllowAds, host) &&
+	return isWeb(rawURL) && covers(s.blocked(), host) && !covers(s.tide.AllowAds, host) &&
 		!covers(s.tide.AllowAds, siteOf(pageURL))
 }
 
@@ -82,16 +172,39 @@ func (t Tide) PageScript() string {
 	return youtubeScript
 }
 
-func (s *Skimmer) BlockedDomains() []string {
-	domains := make([]string, 0, len(s.blocked))
-	for host := range s.blocked {
+func (t Tide) withoutRepeats(blocked map[string]struct{}) []string {
+	domains := make([]string, 0, len(blocked))
+	for host := range blocked {
 		_, parent, _ := strings.Cut(host, ".")
-		if !covers(s.blocked, parent) && !covers(s.tide.AllowAds, host) {
+		if !covers(blocked, parent) && !covers(t.AllowAds, host) {
 			domains = append(domains, host)
 		}
 	}
 	slices.Sort(domains)
 	return domains
+}
+
+func (t Tide) rulesFor(domains []string) []string {
+	exception := ""
+	if sites := t.adSites(); len(sites) > 0 {
+		exception = `,{"trigger":{"url-filter":".*","if-domain":["*` + strings.Join(sites, `","*`) +
+			`"]},"action":{"type":"ignore-previous-rules"}}`
+	}
+	var parts []string
+	for part := range slices.Chunk(domains, maxRulesPerPart) {
+		var rules strings.Builder
+		for i, domain := range part {
+			start := ","
+			if i == 0 {
+				start = "["
+			}
+			rules.WriteString(start + `{"trigger":{"url-filter":"^[^:]+://+([^:/]+\\.)?` +
+				strings.ReplaceAll(domain, ".", `\\.`) + `[:/]"},"action":{"type":"block"}}`)
+		}
+		rules.WriteString(exception + "]")
+		parts = append(parts, rules.String())
+	}
+	return parts
 }
 
 func covers(domains map[string]struct{}, host string) bool {
@@ -127,8 +240,13 @@ func hostOf(rawURL string) string {
 	return strings.ToLower(rest[strings.LastIndex(rest, "@")+1:])
 }
 
-func readHosts(data []byte, into map[string]struct{}) error {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
+func withoutFragment(url string) string {
+	url, _, _ = strings.Cut(url, "#")
+	return url
+}
+
+func readHosts(list io.Reader, into map[string]struct{}) error {
+	scanner := bufio.NewScanner(list)
 	scanner.Buffer(nil, maxListSize)
 	for scanner.Scan() {
 		for _, host := range hostsInLine(scanner.Text()) {
@@ -180,10 +298,10 @@ func listFile(dir, list string) string {
 	return filepath.Join(dir, fmt.Sprintf("%x.txt", sum[:8]))
 }
 
-func filtersAreOld(dir string, tide Tide) bool {
+func wantsDownload(dir string, tide Tide) bool {
 	return tide.Adblock && slices.ContainsFunc(tide.lists(), func(list string) bool {
-		info, err := os.Stat(listFile(dir, list))
-		return err != nil || time.Since(info.ModTime()) > maxListAge
+		source, ok := findList(dir, list)
+		return !ok || tide.UpdateFilters && time.Since(source.date) > maxListAge
 	})
 }
 
@@ -245,7 +363,7 @@ func downloadList(dir, list string, tide Tide) (int, error) {
 	}
 
 	hosts := make(map[string]struct{})
-	if err := readHosts(data, hosts); err != nil {
+	if err := readHosts(bytes.NewReader(data), hosts); err != nil {
 		return 0, err
 	}
 	if len(hosts) == 0 {

@@ -17,6 +17,7 @@ type Tide struct {
 	Adblock       bool
 	LetterKeys    bool
 	RestoreTabs   bool
+	UpdateFilters bool
 	AllowHTTP     map[string]bool
 	Blocklists    []string
 	AllowAds      map[string]struct{}
@@ -129,6 +130,8 @@ func readTide(from io.Reader) (Tide, []string, error) {
 			t.HTTPSOnly = parseBool(val, t.HTTPSOnly)
 		case "adblock":
 			t.Adblock = parseBool(val, t.Adblock)
+		case "update_filters":
+			t.UpdateFilters = parseBool(val, t.UpdateFilters)
 		case "restore_tabs":
 			t.RestoreTabs = parseBool(val, t.RestoreTabs)
 		case "letter_keys":

@@ -56,7 +56,7 @@ func TestSettingsShowWhatIsSaved(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config")
 	want := map[string]string{
 		"homepage": "https://a.com", "default_search": "https://b.com/?q=", "search": "w https://w.org/?q=",
-		"adblock": "no", "allow_ads": "a.com\nb.com", "blocklist": "https://l.com/1\nhttps://l.com/2", "https_only": "no",
+		"adblock": "no", "update_filters": "yes", "allow_ads": "a.com\nb.com", "blocklist": "https://l.com/1\nhttps://l.com/2", "https_only": "no",
 		"allow_http": "h.com", "save_history": "yes", "cookies": "session", "letter_keys": "yes", "restore_tabs": "yes", "bind": "J next_tab\nj none",
 	}
 	for name, value := range want {
