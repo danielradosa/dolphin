@@ -33,7 +33,34 @@ enum {
 @property int status;
 @end
 
-@implementation TabView
+@implementation TabView {
+	NSHashTable<NSEvent *> *_keysInPage;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame configuration:(WKWebViewConfiguration *)config {
+	self = [super initWithFrame:frame configuration:config];
+	_keysInPage = [NSHashTable
+		hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
+	return self;
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+	BOOL wentToPage = [super performKeyEquivalent:event];
+	if (wentToPage) {
+		[_keysInPage addObject:event];
+	}
+	return wentToPage;
+}
+
+- (void)keyDown:(NSEvent *)event {
+	if ([_keysInPage containsObject:event]) {
+		[_keysInPage removeObject:event];
+		return;
+	}
+	[_keysInPage addObject:event];
+	[super keyDown:event];
+}
+
 @end
 
 static NSColor *shade(unsigned light, unsigned dark) {
