@@ -25,9 +25,9 @@ jobs:
             echo "$files"
             exit 1
           fi
-      - run: go vet .
-      - run: go test .
-      - run: mac/package.sh 0.0.0 dolphin.dmg
+      - run: go vet ./...
+      - run: go test ./...
+      - run: packaging/mac/package.sh 0.0.0 dolphin.dmg
       - run: GOOS=windows GOARCH=amd64 go build -o dolphin.exe .
 
   linux:
@@ -39,6 +39,6 @@ jobs:
           go-version-file: go.mod
 
       - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
-      - run: go vet .
-      - run: go test .
+      - run: go vet ./...
+      - run: go test ./...
       - run: go build -o dolphin .

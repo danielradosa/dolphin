@@ -23,9 +23,9 @@ jobs:
 
       - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
       - name: Use the newest block list
-        run: filters/update.sh || echo "::warning::The release uses the block list from the repository"
-      - run: go test .
-      - run: linux/package.sh "$PWD/dolphin-linux-${{ matrix.name }}.tar.gz"
+        run: internal/blocker/filters/update.sh || echo "::warning::The release uses the block list from the repository"
+      - run: go test ./...
+      - run: packaging/linux/package.sh "$PWD/dolphin-linux-${{ matrix.name }}.tar.gz"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -44,14 +44,14 @@ jobs:
           go-version-file: go.mod
 
       - name: Use the newest block list
-        run: filters/update.sh || echo "::warning::The release uses the block list from the repository"
-      - run: go test .
+        run: internal/blocker/filters/update.sh || echo "::warning::The release uses the block list from the repository"
+      - run: go test ./...
 
       - name: Build dolphin.exe
         run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o dolphin.exe .
 
       - name: Build dolphin.dmg
-        run: mac/package.sh "${GITHUB_REF_NAME#v}" dolphin.dmg
+        run: packaging/mac/package.sh "${GITHUB_REF_NAME#v}" dolphin.dmg
 
       - uses: actions/download-artifact@v8
         with:

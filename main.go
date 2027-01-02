@@ -4,6 +4,10 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+
+	"dolphin/internal/blocker"
+	"dolphin/internal/browser"
+	"dolphin/internal/config"
 )
 
 func init() {
@@ -11,28 +15,28 @@ func init() {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "--update-filters" {
-		cove, tide, err := openConfig()
-		if err == nil {
-			err = UpdateFilters(cove.FiltersDir(), tide)
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "dolphin:", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	startURL := ""
+	address := ""
 	if len(os.Args) > 1 {
-		startURL = os.Args[1]
+		address = os.Args[1]
 	}
-
-	app, err := NewDolphin(startURL)
-	if err != nil {
+	if err := run(address); err != nil {
 		fmt.Fprintln(os.Stderr, "dolphin:", err)
 		os.Exit(1)
 	}
+}
 
+func run(address string) error {
+	if address == "--update-filters" {
+		cove, tide, err := config.Open()
+		if err != nil {
+			return err
+		}
+		return blocker.Update(cove.FiltersDir(), tide)
+	}
+	app, err := browser.New(address)
+	if err != nil {
+		return err
+	}
 	app.Run()
+	return nil
 }

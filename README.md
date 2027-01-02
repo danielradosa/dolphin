@@ -230,4 +230,4 @@ letter_keys = no
 
 ## License
 
-[MIT](LICENSE). The built-in block list is [HaGeZi Multi PRO++](https://github.com/hagezi/dns-blocklists), unchanged, under the [GPL-3.0](filters/LICENSE).
+[MIT](LICENSE). The built-in block list is [HaGeZi Multi PRO++](https://github.com/hagezi/dns-blocklists), unchanged, under the [GPL-3.0](internal/blocker/filters/LICENSE).
