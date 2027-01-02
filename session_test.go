@@ -19,6 +19,9 @@ type fakePod struct {
 	stopped  []int
 	opened   []string
 	reloads  int
+
+	zooms     []string
+	shownZoom int
 }
 
 func (p *fakePod) NewTab() int       { p.lastTab++; return p.lastTab }
@@ -27,8 +30,11 @@ func (p *fakePod) CloseTab(int)      {}
 func (p *fakePod) LoadURL(url string) {
 	p.loaded = append(p.loaded, fmt.Sprintf("%d %s", p.active, url))
 }
-func (p *fakePod) SetURLBar(string)      {}
-func (p *fakePod) SetStatus(_, _ string) {}
+func (p *fakePod) SetURLBar(string)                {}
+func (p *fakePod) SetStatus(_, _ string, zoom int) { p.shownZoom = zoom }
+func (p *fakePod) SetZoom(tab, percent int) {
+	p.zooms = append(p.zooms, fmt.Sprintf("%d: %d", tab, percent))
+}
 func (p *fakePod) ShowMessage(text string, _ bool) {
 	p.messages = append(p.messages, text)
 }

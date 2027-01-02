@@ -34,7 +34,7 @@ func TestBadSettingsAreNotSaved(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config")
 	for _, c := range [][2]string{
 		{"nope", "1"}, {"", ""}, {"bind", "J fly"}, {"bind", "JJ back"}, {"allow_ads", "not a site"}, {"allow_ads", "nodot"},
-		{"cookies", "some"}, {"default_search", "google"}, {"search", "w"}, {"search", "w wiki"}, {"blocklist", "list.txt"},
+		{"cookies", "some"}, {"default_search", "google"}, {"search", "w"}, {"search", "w wiki"}, {"blocklist", "list.txt"}, {"zoom", "a.com"}, {"zoom", "a.com big"}, {"zoom", "a.com 9000"},
 	} {
 		if SaveSetting(path, c[0], c[1]) == nil {
 			t.Errorf("%s %q was accepted", c[0], c[1])
@@ -57,7 +57,7 @@ func TestSettingsShowWhatIsSaved(t *testing.T) {
 	want := map[string]string{
 		"homepage": "https://a.com", "default_search": "https://b.com/?q=", "search": "w https://w.org/?q=",
 		"adblock": "no", "update_filters": "yes", "allow_ads": "a.com\nb.com", "blocklist": "https://l.com/1\nhttps://l.com/2", "https_only": "no",
-		"allow_http": "h.com", "save_history": "yes", "cookies": "session", "letter_keys": "yes", "restore_tabs": "yes", "bind": "J next_tab\nj none",
+		"allow_http": "h.com", "save_history": "yes", "cookies": "session", "letter_keys": "yes", "restore_tabs": "yes", "bind": "J next_tab\nj none", "zoom": "a.com 150\nb.com 90",
 	}
 	for name, value := range want {
 		if err := SaveSetting(path, name, value); err != nil {

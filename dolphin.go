@@ -20,6 +20,7 @@ type Tab struct {
 	asleep   bool
 	visit    *visit
 	opening  string
+	zoom     int
 }
 
 const lastTabNumber = 9
@@ -132,6 +133,7 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 
 		OnModeChange:    d.handleModeChange,
 		OnLoadingChange: d.handleLoadingChange,
+		OnZoomChange:    d.handleZoomChange,
 	}
 
 	pod, err := NewPod(opts, whistles)
@@ -287,9 +289,14 @@ func (d *Dolphin) handleURLChange(id int, u string) {
 	if d.tabs[i].url == downloadsName && address != downloadsName {
 		d.tabs[i].title = ""
 	}
+	old := d.tabs[i].url
 	d.tabs[i].url = address
+	if old == "" || siteOf(old) != siteOf(address) {
+		d.zoomTab(d.tabs[i])
+	}
 	if i == d.activeTab {
 		d.showURL()
+		d.showStatus()
 	}
 	d.rememberTabs()
 }
@@ -325,7 +332,7 @@ func (d *Dolphin) handleLoadingChange(id int, loading bool) {
 }
 
 func (d *Dolphin) handleTabOpened(id int, inBackground bool) {
-	d.tabs = append(d.tabs, &Tab{id: id})
+	d.tabs = append(d.tabs, &Tab{id: id, zoom: normalZoom})
 	if inBackground {
 		d.showTabs()
 		return
@@ -358,6 +365,12 @@ func (d *Dolphin) handleAction(name string) {
 		d.pod.Forward()
 	case "reload":
 		d.pod.Reload()
+	case "zoom_in":
+		d.zoomTo(zoomAfter(d.tabs[d.activeTab].zoom))
+	case "zoom_out":
+		d.zoomTo(zoomBefore(d.tabs[d.activeTab].zoom))
+	case "zoom_reset":
+		d.zoomTo(normalZoom)
 	default:
 		if number, ok := strings.CutPrefix(name, "tab_"); ok {
 			d.switchToNumber(number)
@@ -488,7 +501,7 @@ func (d *Dolphin) showStatus() {
 	if d.letterKeys {
 		mode = modeNames[tab.mode]
 	}
-	d.pod.SetStatus(mode, side)
+	d.pod.SetStatus(mode, side, tab.zoom)
 }
 
 func (d *Dolphin) handleCommand(command string) {

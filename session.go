@@ -83,7 +83,7 @@ func (d *Dolphin) restoreTabs() bool {
 		return false
 	}
 	for _, saved := range last.Tabs {
-		d.tabs = append(d.tabs, &Tab{id: d.pod.NewTab(), url: saved.URL, title: saved.Title, asleep: true})
+		d.tabs = append(d.tabs, &Tab{id: d.pod.NewTab(), url: saved.URL, title: saved.Title, asleep: true, zoom: normalZoom})
 	}
 	d.switchTo(min(max(last.Active, 0), len(d.tabs)-1))
 	return true

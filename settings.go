@@ -11,7 +11,7 @@ import (
 
 var (
 	valueSettings = []string{"homepage", "default_search", "save_history", "https_only", "adblock", "update_filters", "cookies", "letter_keys", "restore_tabs"}
-	lineSettings  = []string{"search", "allow_ads", "allow_http", "blocklist", "bind"}
+	lineSettings  = []string{"search", "allow_ads", "allow_http", "blocklist", "bind", "zoom"}
 	needsAddress  = []string{"default_search", "search", "blocklist"}
 	needsRestart  = []string{"adblock", "update_filters", "cookies", "allow_ads", "blocklist", "letter_keys", "bind"}
 )
@@ -66,6 +66,8 @@ func (t Tide) settings() []setting {
 		{Name: "save_history", Label: "Keep visited pages", Hint: "And finished downloads. Turning this off deletes both lists", Value: answer[t.SaveHistory], Options: yesNo},
 		{Name: "cookies", Label: "Keep cookies", Hint: "They keep you signed in", Value: t.Cookies,
 			Options: []settingOption{{"persistent", "Yes"}, {"session", "Until closed"}, {"none", "No"}}},
+		{Name: "zoom", Label: "Zoom", Hint: "A site and a percentage on each line. The buttons at the bottom right fill this in",
+			Value: strings.Join(t.zoomLines(), "\n"), Empty: "example.com 125", Lines: true},
 		{Name: "letter_keys", Label: "Single-letter keys", Hint: "Control Dolphin with j, k, f and others. Turn this off for games and sites with their own shortcuts",
 			Value: answer[t.LetterKeys], Options: yesNo},
 		{Name: "bind", Label: "Change the letters", Hint: "A key and an action on each line: " + strings.Join(append(slices.Clone(bindable), "none"), ", "),
@@ -95,6 +97,7 @@ func (d *Dolphin) handleSetting(query string) {
 		return
 	}
 	d.tide, d.skimmer.tide = tide, tide
+	d.zoomTabs()
 	d.rememberTabs()
 	if !tide.SaveHistory {
 		d.forgetVisits()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -48,8 +49,13 @@ const (
 	plusWidth      = 30
 	modeWidth      = 64
 	sideWidth      = 76
+	zoomStepWidth  = 24
+	zoomTextWidth  = 42
+	zoomEnd        = 4
 	edgeGap        = 10
 )
+
+var zoomActions = []string{"zoom_out", "zoom_reset", "zoom_in"}
 
 type palette struct {
 	bar, page, ink, quiet, problem uint32
@@ -159,12 +165,23 @@ func (p *winPod) lineParts(line winRect) (mode, address, side winRect) {
 	if p.mode != "" {
 		left = p.dpiScale(modeWidth)
 	}
-	right := max(left, line.right-p.dpiScale(sideWidth))
+	end := p.zoomParts(line)[0].left
+	right := max(left, end-p.dpiScale(sideWidth))
 	gap := p.dpiScale(edgeGap)
 	mode = winRect{gap, line.top, left, line.bottom}
 	address = winRect{left, line.top, right, line.bottom}
-	side = winRect{right, line.top, max(right, line.right-gap), line.bottom}
+	side = winRect{right, line.top, max(right, end-gap), line.bottom}
 	return mode, address, side
+}
+
+func (p *winPod) zoomParts(line winRect) [3]winRect {
+	step, text := p.dpiScale(zoomStepWidth), p.dpiScale(zoomTextWidth)
+	end := line.right - p.dpiScale(zoomEnd)
+	return [3]winRect{
+		{end - 2*step - text, line.top, end - step - text, line.bottom},
+		{end - step - text, line.top, end - step, line.bottom},
+		{end - step, line.top, end, line.bottom},
+	}
 }
 
 func (p *winPod) tabWidth(strip winRect) int32 {
@@ -232,6 +249,10 @@ func (p *winPod) paintLine(dc uintptr, line winRect) {
 	}
 	drawText(dc, p.modeFont, p.colors.ink, name, mode, textEllipsis)
 	drawText(dc, p.smallFont, p.colors.quiet, p.side, side, textRight)
+	zoom := p.zoomParts(line)
+	drawText(dc, p.addressFont, p.colors.quiet, "−", zoom[0], textCenter)
+	drawText(dc, p.smallFont, p.colors.quiet, fmt.Sprintf("%d%%", p.zoom), zoom[1], textCenter)
+	drawText(dc, p.addressFont, p.colors.quiet, "+", zoom[2], textCenter)
 	if p.editing {
 		return
 	}

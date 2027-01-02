@@ -33,7 +33,8 @@ void podReload(void);
 void podFind(const char *text);
 void podFocusURLBar(const char *start);
 void podSetURLBar(const char *text);
-void podSetStatus(const char *mode, const char *side);
+void podSetStatus(const char *mode, const char *side, int zoom);
+void podSetZoom(int tab, int percent);
 void podShowMessage(const char *text, bool isError);
 void podSetTitle(const char *title);
 */
@@ -175,9 +176,11 @@ func (p *webkitPod) SetURLBar(text string) {
 	withCString(text, func(c *C.char) { C.podSetURLBar(c) })
 }
 
-func (p *webkitPod) SetStatus(mode, side string) {
+func (p *webkitPod) SetZoom(tab, percent int) { C.podSetZoom(C.int(tab), C.int(percent)) }
+
+func (p *webkitPod) SetStatus(mode, side string, zoom int) {
 	withCString(mode, func(mode *C.char) {
-		withCString(side, func(side *C.char) { C.podSetStatus(mode, side) })
+		withCString(side, func(side *C.char) { C.podSetStatus(mode, side, C.int(zoom)) })
 	})
 }
 

@@ -118,6 +118,10 @@ They work when you are not typing in a text field. Press `Esc` to leave a text f
 | `dolphin:downloads` | Opens your downloads |
 | `dolphin:blank` | Opens the start page with your bookmarks |
 
+## Zoom
+
+`−` and `+` at the bottom right make a page smaller or larger, and a click on the percentage goes back to 100%. Dolphin remembers the zoom for each site in your config file.
+
 ## Downloads
 
 Files go to your Downloads folder. `dolphin:downloads` shows how far they are, and there you can stop, open or find them. Closing Dolphin stops the ones that are still running.
@@ -205,6 +209,9 @@ letter_keys = no
 
 # Allow http on this site when https_only is on.
 # allow_http example.com
+
+# Zoom of one site in percent. The buttons at the bottom right write these lines.
+# zoom example.com 125
 
 # Search one site by its short name, here "w dolphins".
 # search w https://en.wikipedia.org/w/index.php?search=

@@ -95,12 +95,18 @@ const (
 
 	vkEscape  = 0x1B
 	vkF5      = 0x74
+	vkNumpad0 = 0x60
 	vkNumpad1 = 0x61
 	vkNumpad9 = 0x69
 	vkTab     = 0x09
-	vkShift   = 0x10
-	vkMenu    = 0x12
-	keyRepeat = 1 << 30
+
+	vkPlus     = 0xBB
+	vkMinus    = 0xBD
+	vkPadPlus  = 0x6B
+	vkPadMinus = 0x6D
+	vkShift    = 0x10
+	vkMenu     = 0x12
+	keyRepeat  = 1 << 30
 
 	vkReturn  = 0x0D
 	vkControl = 0x11
@@ -214,6 +220,7 @@ type winPod struct {
 	stripShown  bool
 	mode        string
 	side        string
+	zoom        int
 	address     string
 	editing     bool
 
@@ -531,7 +538,7 @@ func (p *winPod) runQueue() {
 
 func (p *winPod) addTab() *winTab {
 	p.lastTab++
-	t := &winTab{id: p.lastTab}
+	t := &winTab{id: p.lastTab, zoom: normalZoom}
 	t.keyPrefix = pagePrefix + strings.ToLower(rand.Text()) + "/"
 	p.newBrowser(t)
 	p.tabs[t.id] = t
@@ -674,6 +681,13 @@ func (p *winPod) finishSetUp(t *winTab) {
 	}
 	t.servePages(p.environment, p.opts.Pages, p.opts.Page)
 	p.startBlocking(t)
+	t.applyZoom()
+	t.onZoom(func(percent int) {
+		p.later(func() {
+			t.zoom = percent
+			p.whistles.OnZoomChange(t.id, percent)
+		})
+	})
 	if t.popup != nil {
 		t.popup.finish()
 	}
@@ -918,6 +932,12 @@ func (p *winPod) shortcut(key uintptr, inPage bool) bool {
 		name = "new_tab"
 	case key == 'W' && !shift:
 		name = "close_tab"
+	case key == vkPlus || key == vkPadPlus:
+		name = "zoom_in"
+	case key == vkMinus || key == vkPadMinus:
+		name = "zoom_out"
+	case !shift && (key == '0' || key == vkNumpad0):
+		name = "zoom_reset"
 	case key == vkTab && shift:
 		name = "previous_tab"
 	case key == vkTab:
@@ -1002,10 +1022,21 @@ func (p *winPod) UpdateTabs(labels []TabLabel, active int) {
 	p.repaint()
 }
 
-func (p *winPod) SetStatus(mode, side string) {
-	if mode != p.mode || side != p.side {
+func (p *winPod) SetZoom(tab, percent int) {
+	t := p.tabs[tab]
+	if t == nil {
+		return
+	}
+	t.zoom = percent
+	if t.ready {
+		t.applyZoom()
+	}
+}
+
+func (p *winPod) SetStatus(mode, side string, zoom int) {
+	if mode != p.mode || side != p.side || zoom != p.zoom {
 		moved := (mode == "") != (p.mode == "")
-		p.mode, p.side = mode, side
+		p.mode, p.side, p.zoom = mode, side, zoom
 		if moved {
 			p.layout()
 		}
@@ -1064,6 +1095,12 @@ func (p *winPod) click(x, y int32) {
 	if strip.contains(x, y) {
 		p.clickTabs(x, strip)
 		return
+	}
+	for i, part := range p.zoomParts(line) {
+		if part.contains(x, y) {
+			p.later(func() { p.whistles.OnAction(zoomActions[i]) })
+			return
+		}
 	}
 	if _, address, _ := p.lineParts(line); address.contains(x, y) && !p.editing {
 		p.FocusURLBar("")

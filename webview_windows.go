@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"strings"
 	"time"
 	"unsafe"
@@ -16,6 +17,9 @@ const (
 
 	envCreateController = 3
 	envCreateResponse   = 4
+	controllerGetZoom   = 7
+	controllerPutZoom   = 8
+	controllerAddZoom   = 9
 	controllerClose     = 24
 	deferralComplete    = 3
 
@@ -171,6 +175,7 @@ type winTab struct {
 	upgrades  int
 	diedAt    time.Time
 	keyPrefix string
+	zoom      int
 	handlers  []*comHandler
 }
 
@@ -356,11 +361,28 @@ func (t *winTab) clearCookies() {
 	_ = cookies.DeleteAllCookies()
 }
 
+func (t *winTab) controller() *comObject {
+	return (*comObject)(unsafe.Pointer(t.browser.GetController()))
+}
+
+func (t *winTab) applyZoom() {
+	controller := t.controller()
+	controller.vtbl[controllerPutZoom].Call(uintptr(unsafe.Pointer(controller)), uintptr(math.Float64bits(float64(t.zoom)/normalZoom)))
+}
+
+func (t *winTab) onZoom(changed func(percent int)) {
+	controller := t.controller()
+	controller.on(controllerAddZoom, t.newHandler(func(uintptr, *comObject) {
+		factor := math.Float64frombits(uint64(controller.number(controllerGetZoom)))
+		changed(int(math.Round(factor * normalZoom)))
+	}))
+}
+
 func (t *winTab) close() {
 	t.browser.ShuttingDown()
 	t.ready = false
 	if t.view != nil {
-		closeController((*comObject)(unsafe.Pointer(t.browser.GetController())))
+		closeController(t.controller())
 	}
 }
 

@@ -48,7 +48,7 @@ typedef void (*FiltersDone)(gboolean ok);
 
 static struct {
 	GMainLoop *loop;
-	GtkWidget *window, *strip, *plus, *pages, *line, *modeLabel, *sideLabel, *address, *entry, *message;
+	GtkWidget *window, *strip, *plus, *pages, *line, *modeLabel, *sideLabel, *zoomPercent, *address, *entry, *message;
 	GtkCssProvider *css;
 	WebKitNetworkSession *session;
 	WebKitSettings *settings;
@@ -129,6 +129,8 @@ static void useColors(void) {
 		".dolphin-line { min-height: 26px; font-size: 12px; }"
 		".dolphin-mode { min-width: 54px; padding-left: 10px; font-weight: 500; color: %3$s; }"
 		".dolphin-side { min-width: 66px; padding-right: 10px; color: %4$s; }"
+		".dolphin-line button { min-width: 24px; }"
+		".dolphin-line button.percent { min-width: 42px; font-feature-settings: \"tnum\"; }"
 		".dolphin-address.editing { background: %2$s; }"
 		".dolphin-address entry { background: none; border: none; box-shadow: none; outline: none; border-radius: 0;"
 		" min-height: 0; padding: 0 6px; font-size: 13px; color: %3$s; }"
@@ -437,6 +439,28 @@ static gboolean windowClosed(GtkWindow *window, gpointer data) {
 	return TRUE;
 }
 
+static void zoomClicked(GtkButton *button, gpointer data) {
+	runAction(g_object_get_data(G_OBJECT(button), "action"));
+}
+
+static void addZoomButton(GtkWidget *button, const char *action) {
+	g_object_set_data(G_OBJECT(button), "action", (gpointer)action);
+	gtk_box_append(GTK_BOX(pod.line), button);
+}
+
+static void addZoom(void) {
+	GCallback clicked = G_CALLBACK(zoomClicked);
+	pod.zoomPercent = gtk_button_new_with_label("100%");
+	gtk_widget_add_css_class(pod.zoomPercent, "percent");
+	gtk_widget_set_focusable(pod.zoomPercent, FALSE);
+	gtk_widget_set_tooltip_text(pod.zoomPercent, "Back to 100%");
+	g_signal_connect(pod.zoomPercent, "clicked", clicked, NULL);
+
+	addZoomButton(iconButton("list-remove-symbolic", "Zoom out", clicked), "zoom_out");
+	addZoomButton(pod.zoomPercent, "zoom_reset");
+	addZoomButton(iconButton("list-add-symbolic", "Zoom in", clicked), "zoom_in");
+}
+
 static void buildLine(void) {
 	pod.line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_widget_add_css_class(pod.line, "dolphin-bar");
@@ -475,6 +499,7 @@ static void buildLine(void) {
 	gtk_box_append(GTK_BOX(pod.line), pod.modeLabel);
 	gtk_box_append(GTK_BOX(pod.line), pod.address);
 	gtk_box_append(GTK_BOX(pod.line), pod.sideLabel);
+	addZoom();
 }
 
 static void buildWindow(void) {
@@ -1402,7 +1427,17 @@ void podFocusURLBar(const char *start) {
 	}
 }
 
-void podSetStatus(const char *mode, const char *side) {
+void podSetZoom(int id, int percent) {
+	Tab *tab = tabWithID(id);
+	if (tab) {
+		webkit_web_view_set_zoom_level(tab->web, percent / 100.0);
+	}
+}
+
+void podSetStatus(const char *mode, const char *side, int zoom) {
+	char *percent = g_strdup_printf("%d%%", zoom);
+	gtk_button_set_label(GTK_BUTTON(pod.zoomPercent), percent);
+	g_free(percent);
 	char *copy = g_strdup(mode);
 	g_free(pod.mode);
 	pod.mode = copy;

@@ -6,6 +6,9 @@
 static const CGFloat lineHeight = 26;
 static const CGFloat modeWidth = 64;
 static const CGFloat sideWidth = 76;
+static const CGFloat zoomButtonWidth = 24;
+static const CGFloat zoomPercentWidth = 42;
+static const CGFloat zoomWidth = 2 * zoomButtonWidth + zoomPercentWidth + 4;
 static const CGFloat edgeGap = 10;
 static const CGFloat addressInset = 4;
 static const CGFloat labelPadding = 2;
@@ -158,6 +161,7 @@ static NSColor *errorColor(void) {
 @property(strong) NSTextField *message;
 @property(strong) NSTextField *modeLabel;
 @property(strong) NSTextField *sideLabel;
+@property(strong) NSButton *zoomPercent;
 @property(strong) FillView *tabStrip;
 @property(strong) NSMutableArray<TabItem *> *tabItems;
 @property(strong) NSButton *plus;
@@ -490,12 +494,13 @@ static void wipeSavedCookies(void) {
 
 	self.sideLabel = [self labelWithFont:[NSFont systemFontOfSize:12]
 	                               color:quietColor()
-	                               frame:NSMakeRect(width - sideWidth, 4, sideWidth - edgeGap + 2, 16)];
+	                               frame:NSMakeRect(width - zoomWidth - sideWidth, 4, sideWidth - edgeGap + 2, 16)];
 	self.sideLabel.alignment = NSTextAlignmentRight;
 	self.sideLabel.autoresizingMask = NSViewMinXMargin;
 	[line addSubview:self.sideLabel];
+	[self buildZoomIn:line];
 
-	NSRect box = NSMakeRect(0, 0, width - sideWidth, lineHeight);
+	NSRect box = NSMakeRect(0, 0, width - sideWidth - zoomWidth, lineHeight);
 	self.addressBox = [[FillView alloc] initWithFrame:box];
 	self.addressBox.fill = barColor();
 	self.addressBox.autoresizingMask = NSViewWidthSizable;
@@ -537,10 +542,42 @@ static void wipeSavedCookies(void) {
 	[self layoutAddress];
 }
 
+- (void)buildZoomIn:(NSView *)line {
+	NSButton *out = [self buttonWithSymbol:@"minus" named:@"Zoom out" action:@selector(zoomOut)];
+	NSButton *in = [self buttonWithSymbol:@"plus" named:@"Zoom in" action:@selector(zoomIn)];
+	self.zoomPercent = [NSButton buttonWithTitle:@"100%" target:self action:@selector(resetZoom)];
+	self.zoomPercent.bordered = NO;
+	self.zoomPercent.refusesFirstResponder = YES;
+	self.zoomPercent.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightRegular];
+	self.zoomPercent.contentTintColor = quietColor();
+	self.zoomPercent.toolTip = @"Back to 100%";
+
+	CGFloat left = line.bounds.size.width - zoomWidth;
+	out.frame = NSMakeRect(left, 3, zoomButtonWidth, 20);
+	self.zoomPercent.frame = NSMakeRect(left + zoomButtonWidth, 3, zoomPercentWidth, 20);
+	in.frame = NSMakeRect(left + zoomButtonWidth + zoomPercentWidth, 3, zoomButtonWidth, 20);
+	for (NSView *part in @[ out, self.zoomPercent, in ]) {
+		part.autoresizingMask = NSViewMinXMargin;
+		[line addSubview:part];
+	}
+}
+
+- (void)zoomOut {
+	[self runActionNamed:@"zoom_out"];
+}
+
+- (void)zoomIn {
+	[self runActionNamed:@"zoom_in"];
+}
+
+- (void)resetZoom {
+	[self runActionNamed:@"zoom_reset"];
+}
+
 - (void)layoutAddress {
 	BOOL alone = self.mode.length == 0;
 	CGFloat left = alone ? 0 : modeWidth, inset = alone ? edgeGap - labelPadding : addressInset;
-	CGFloat width = self.addressBox.superview.bounds.size.width - left - sideWidth;
+	CGFloat width = self.addressBox.superview.bounds.size.width - left - sideWidth - zoomWidth;
 	self.addressBox.frame = NSMakeRect(left, 0, width, lineHeight);
 	for (NSView *view in @[ self.message, self.urlBar ]) {
 		NSRect frame = view.frame;
@@ -1544,13 +1581,18 @@ void podFocusURLBar(const char *start) {
 	[pod focusURLBar:text(start)];
 }
 
-void podSetStatus(const char *mode, const char *side) {
+void podSetZoom(int tab, int percent) {
+	pod.tabs[@(tab)].pageZoom = percent / 100.0;
+}
+
+void podSetStatus(const char *mode, const char *side, int zoom) {
 	BOOL wasAlone = pod.mode.length == 0;
 	pod.mode = text(mode);
 	if (wasAlone != (pod.mode.length == 0)) {
 		[pod layoutAddress];
 	}
 	pod.sideLabel.stringValue = text(side);
+	pod.zoomPercent.title = [NSString stringWithFormat:@"%d%%", zoom];
 	[pod updateLine];
 }
 

@@ -23,6 +23,7 @@ type Tide struct {
 	AllowAds      map[string]struct{}
 	Binds         map[string]string
 	Searches      map[string]string // prefix -> search URL
+	Zoom          map[string]int
 }
 
 func DefaultTide() Tide {
@@ -37,6 +38,7 @@ func DefaultTide() Tide {
 		AllowAds:      make(map[string]struct{}),
 		Binds:         DefaultBinds(),
 		Searches:      make(map[string]string),
+		Zoom:          make(map[string]int),
 	}
 }
 
@@ -86,6 +88,16 @@ func readTide(from io.Reader) (Tide, []string, error) {
 		if fields := strings.Fields(line); len(fields) == 3 && fields[0] == "bind" {
 			if err := t.bind(fields[1], fields[2]); err != nil {
 				warn("%v", err)
+			}
+			continue
+		}
+
+		if fields := strings.Fields(line); len(fields) == 3 && fields[0] == "zoom" {
+			percent, err := parseZoom(fields[2])
+			if err != nil {
+				warn("%v", err)
+			} else if percent != normalZoom {
+				t.Zoom[strings.ToLower(fields[1])] = percent
 			}
 			continue
 		}
