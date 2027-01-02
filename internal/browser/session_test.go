@@ -169,13 +169,21 @@ func TestSettingsApplyAtOnce(t *testing.T) {
 		t.Errorf("applied %+v", last)
 	}
 	d.handleSetting("name=letter_keys&value=no")
-	if last := pod.applied[len(pod.applied)-1]; strings.Contains(last.KeyScript(""), "keydown") || !strings.Contains(last.KeyChange(""), "(null, ") {
-		t.Errorf("the letters stay on: %s", last.KeyChange(""))
+	if last := pod.applied[len(pod.applied)-1]; strings.Contains(last.KeyScript(""), "keydown") || !strings.Contains(last.KeyChange("here", ""), "change = here; if (change) { change(null)") || strings.Contains(last.KeyChange("here", ""), "keydown") {
+		t.Errorf("the letters stay on: %s", last.KeyChange("here", ""))
 	}
 	for _, message := range pod.messages {
 		if strings.Contains(message, "estart") {
 			t.Errorf("message %q", message)
 		}
+	}
+}
+
+func TestWebsitesCannotReachTheKeys(t *testing.T) {
+	tide := config.DefaultTide()
+	tide.LetterKeys = true
+	if script := keyScript(tide, "SENDS"); strings.Contains(script, "Symbol.for") || strings.Contains(script, "window[") {
+		t.Error("the script of every page leaves something on the window by itself")
 	}
 }
 

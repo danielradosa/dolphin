@@ -136,7 +136,7 @@ Both are plain text files, `history` and `downloads`, in `~/.local/share/dolphin
 
 ## Settings
 
-Type `dolphin:settings` in the address bar. Changes are saved and used right away. Pages that are already open only need a reload after a change to the ad blocker, which takes a few seconds to get ready. Dolphin remembers the size and place of its window by itself.
+Type `dolphin:settings` in the address bar. Changes are saved and used right away. Pages that are already open only need a reload after a change to the ad blocker, which takes a few seconds to get ready, and on Windows also after a change to the single-letter keys. Dolphin remembers the size and place of its window by itself.
 
 ## Config file
 

@@ -1,12 +1,5 @@
 "use strict";
-((binds, send, report, expose) => {
-  const changeKeys = Symbol.for("dolphin.keys");
-  if (window[changeKeys]) {
-    window[changeKeys](binds);
-    return;
-  }
-  if (!binds) return;
-
+((binds, send, report, expose, allowChange) => {
   let keys = new Map(Object.entries(binds));
   const letters = "asdfghjkl";
   const scrollStep = 80;
@@ -186,10 +179,10 @@
 
   addEventListener("focus", reportMode, true);
   addEventListener("blur", reportMode, true);
-  window[changeKeys] = next => {
+  allowChange(next => {
     if (hints) closeHints();
     keys = next && new Map(Object.entries(next));
     reportMode();
-  };
+  });
   expose(currentMode);
 })(KEYS, SEND);

@@ -18,17 +18,27 @@ func keyScript(t config.Tide, send string) string {
 	if !t.LetterKeys {
 		return blankPageScript(t.Look)
 	}
-	return keyChange(t, send) + blankPageScript(t.Look)
+	return letterScript(t, send) + blankPageScript(t.Look)
 }
 
-func keyChange(t config.Tide, send string) string {
-	binds := "null"
-	if t.LetterKeys {
-		if keys, err := json.Marshal(t.Binds); err == nil {
-			binds = string(keys)
-		}
+func letterScript(t config.Tide, send string) string {
+	return strings.NewReplacer("SEND", send, "KEYS", bindsOf(t)).Replace(letterKeys)
+}
+
+func bindsOf(t config.Tide) string {
+	keys, err := json.Marshal(t.Binds)
+	if err != nil || !t.LetterKeys {
+		return "null"
 	}
-	return strings.NewReplacer("SEND", send, "KEYS", binds).Replace(letterKeys)
+	return string(keys)
+}
+
+func keyChange(t config.Tide, change, send string) string {
+	install := ""
+	if t.LetterKeys {
+		install = letterScript(t, send)
+	}
+	return "(() => { const change = " + change + "; if (change) { change(" + bindsOf(t) + "); return; }\n" + install + "})();"
 }
 
 func blankPageScript(look config.Look) string {

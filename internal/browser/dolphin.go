@@ -111,7 +111,7 @@ func (d *Dolphin) options() engine.PodOptions {
 		RequiresHTTPS: func(url string) bool { return d.skimmer.RequiresHTTPS(url) },
 		ShouldBlock:   func(url, pageURL string) bool { return d.skimmer.ShouldBlock(url, pageURL) },
 		KeyScript:     func(send string) string { return keyScript(tide, send) },
-		KeyChange:     func(send string) string { return keyChange(tide, send) },
+		KeyChange:     func(change, send string) string { return keyChange(tide, change, send) },
 		PageScript:    blocker.PageScript(tide),
 		LookChange:    lookChange(tide.Look),
 		Pages:         d.pages,

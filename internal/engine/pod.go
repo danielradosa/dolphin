@@ -49,7 +49,7 @@ type PodOptions struct {
 	RequiresHTTPS func(url string) bool
 	ShouldBlock   func(url, pageURL string) bool
 	KeyScript     func(send string) string
-	KeyChange     func(send string) string
+	KeyChange     func(change, send string) string
 	PageScript    string
 	LookChange    string
 	Pages         string // secret start of the addresses of dolphin's own pages

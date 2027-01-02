@@ -381,13 +381,12 @@ func (p *winPod) Apply(opts PodOptions) {
 		if script := p.scriptFor(t); script != t.script {
 			t.removeScript()
 			t.addScript(script, func() {})
-			t.run(opts.KeyChange(p.sendFrom(t)), nil)
 		}
 	}
 }
 
 func (p *winPod) sendFrom(t *winTab) string {
-	return fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window)), () => {}, %s", t.keyPrefix, exposeMode)
+	return fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window)), () => {}, %s, () => {}", t.keyPrefix, exposeMode)
 }
 
 func (p *winPod) scriptFor(t *winTab) string {

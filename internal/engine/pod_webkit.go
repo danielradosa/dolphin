@@ -65,7 +65,10 @@ const (
 
 const sendToWebKit = `action => webkit.messageHandlers.dolphin.postMessage(action),
   mode => webkit.messageHandlers.dolphin.postMessage("mode_" + mode),
-  () => {}`
+  () => {},
+  change => { window[Symbol.for("dolphin.keys")] = change; }`
+
+const changeInWebKit = `window[Symbol.for("dolphin.keys")]`
 
 type webkitPod struct {
 	opts        PodOptions
@@ -107,7 +110,7 @@ func (p *webkitPod) Apply(opts PodOptions) {
 		C.podUseShortcuts()
 	}
 	if p.setScripts(); p.keyScript != oldKeys {
-		runInPages(opts.KeyChange(sendToWebKit), "")
+		runInPages(opts.KeyChange(changeInWebKit, sendToWebKit), "")
 	}
 	if opts.SaveHistory != old.SaveHistory {
 		C.podSetSaveHistory(C.bool(opts.SaveHistory))
