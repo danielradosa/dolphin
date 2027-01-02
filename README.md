@@ -85,6 +85,8 @@ Dolphin does not connect to anything by itself. To get a newer block list, type 
 | `Fn+Ctrl+F` | | Fill the screen with the window |
 | `Fn+Ctrl+C` | | Center the window |
 
+You can change all of these in the config file, except the ones for going to a tab and for the window. On keyboards without `[` and `]`, macOS shows the matching keys in the Page menu.
+
 ### Single-letter keys
 
 Dolphin can also be controlled with single letters, as in Vim. This is off at first, because games and sites with their own shortcuts need those letters. Turn on "Single-letter keys" in `dolphin:settings` and restart Dolphin.
@@ -197,7 +199,37 @@ cookies = persistent
 # Default: no
 letter_keys = no
 
+# How Dolphin itself looks: system, light or dark.
+# Default: system
+theme = system
+
+# Font of the tabs, the bottom line and Dolphin's own pages, by its name.
+# Default: the font of your system, which is also used when this one is not installed
+font =
+
+# Size of that font, from 9 to 24. The tabs and the bottom line grow with it.
+# Default: 12
+font_size = 12
+
 # The lines below have no "=" and can be used as many times as you like.
+
+# Colors of Dolphin itself: color <part> <in light> <in dark>.
+# These are the defaults.
+# color bar #ececec #262626
+# color page #ffffff #1c1c1c
+# color text #1f1f1f #ebebeb
+# color quiet #5a5a5a #a8a8a8
+# color error #a3201a #ff9c94
+
+# Change a shortcut: shortcut <keys> <action>. Keys are cmd (only on a Mac), ctrl, alt and shift with
+# a letter, a sign or one of: tab, enter, space, left, right, up, down, home, end, pageup, pagedown,
+# plus, minus, f1 to f12. On Windows, alt only works with left and right.
+# Actions: focus_url, find, find_next, new_tab, close_tab, reopen_tab, next_tab, previous_tab,
+# back, forward, reload, zoom_in, zoom_out, zoom_reset, history, downloads, settings, none
+# shortcut cmd+k focus_url
+# shortcut cmd+shift+h history
+# shortcut cmd+plus zoom_in
+# shortcut cmd+r none
 
 # Block lists to use instead of the built-in one, which is HaGeZi Pro++.
 # A list is downloaded once when you add it.
@@ -220,7 +252,7 @@ letter_keys = no
 # Change a letter, when letter_keys is on: bind <key> <action>. Capital letters are separate keys.
 # Actions: scroll_down, scroll_up, hints, hints_new_tab, focus_url, find,
 # find_next, new_tab, close_tab, reopen_tab, next_tab, previous_tab,
-# back, forward, reload, none
+# back, forward, reload, zoom_in, zoom_out, zoom_reset, history, downloads, settings, none
 # bind J next_tab
 # bind K previous_tab
 # bind u reopen_tab

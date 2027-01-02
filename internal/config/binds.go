@@ -12,6 +12,8 @@ var Actions = []string{
 	"focus_url", "find", "find_next",
 	"new_tab", "close_tab", "reopen_tab", "next_tab", "previous_tab",
 	"back", "forward", "reload",
+	"zoom_in", "zoom_out", "zoom_reset",
+	"history", "downloads", "settings",
 }
 
 func DefaultBinds() map[string]string {
@@ -30,34 +32,25 @@ func DefaultBinds() map[string]string {
 	}
 }
 
-func (t Tide) bind(key, action string) error {
+func (t Tide) readBind(fields []string) error {
+	if len(fields) != 2 {
+		return fmt.Errorf("expected 'bind <key> <action>'")
+	}
+	key, action := fields[0], fields[1]
 	if utf8.RuneCountInString(key) != 1 {
 		return fmt.Errorf("can only bind a single key, not %q", key)
 	}
-	if action == "none" {
+	if action == noAction {
 		delete(t.Binds, key)
 		return nil
 	}
 	if !slices.Contains(Actions, action) {
-		return fmt.Errorf("unknown action %q, use one of: none, %s", action, strings.Join(Actions, ", "))
+		return fmt.Errorf("unknown action %q, use one of: %s, %s", action, noAction, strings.Join(Actions, ", "))
 	}
 	t.Binds[key] = action
 	return nil
 }
 
 func (t Tide) OwnBinds() []string {
-	defaults := DefaultBinds()
-	var lines []string
-	for key, action := range t.Binds {
-		if defaults[key] != action {
-			lines = append(lines, key+" "+action)
-		}
-	}
-	for key := range defaults {
-		if _, ok := t.Binds[key]; !ok {
-			lines = append(lines, key+" none")
-		}
-	}
-	slices.Sort(lines)
-	return lines
+	return ownLines(DefaultBinds(), t.Binds)
 }

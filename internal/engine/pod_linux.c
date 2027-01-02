@@ -15,9 +15,7 @@
 #define PREFERS_DARK "gtk-application-prefer-dark-theme"
 
 enum {
-	tabStripHeight = 28,
-	maxTabWidth = 220,
-	plusWidth = 30,
+	normalFontSize = 12,
 	maxUpgrades = 5,
 	firstErrorStatus = 400,
 	webKitContentBlocked = 104,
@@ -27,6 +25,25 @@ enum {
 	wipeTimeout = 2000,
 	refusedDownload = -1,
 };
+
+enum { heldCommand = 1, heldControl = 2, heldAlt = 4, heldShift = 8, allHeld = 15 };
+
+typedef struct {
+	int held;
+	guint key;
+	char *action;
+} Shortcut;
+
+static struct {
+	char *theme, *font;
+	char **colors;
+	int size;
+	GArray *shortcuts;
+} look;
+
+#define tabStripHeight scaled(28)
+#define maxTabWidth scaled(220)
+#define plusWidth scaled(30)
 
 typedef struct {
 	int id;
@@ -109,35 +126,41 @@ static void later(int tab, const char *event, const char *url) {
 	g_idle_add_full(G_PRIORITY_DEFAULT, runTask, task, freeTask);
 }
 
+static int scaled(int length) {
+	return (length * look.size + normalFontSize / 2) / normalFontSize;
+}
+
 static void useColors(void) {
 	gboolean dark = FALSE;
 	g_object_get(gtk_settings_get_default(), PREFERS_DARK, &dark, NULL);
-	const char *bar = dark ? "#262626" : "#ececec", *page = dark ? "#1c1c1c" : "#ffffff";
-	const char *ink = dark ? "#ebebeb" : "#1f1f1f", *quiet = dark ? "#a8a8a8" : "#5a5a5a";
-	const char *error = dark ? "#ff9c94" : "#a3201a";
+	const char *bar = look.colors[dark ? 1 : 0], *page = look.colors[dark ? 3 : 2];
+	const char *ink = look.colors[dark ? 5 : 4], *quiet = look.colors[dark ? 7 : 6], *error = look.colors[dark ? 9 : 8];
+	char *font = *look.font ? g_strdup_printf("window.dolphin { font-family: \"%s\"; }", look.font) : g_strdup("");
 	char *css = g_strdup_printf(
+		"%6$s"
 		"window.dolphin, window.dolphin headerbar, .dolphin-bar { background: %1$s; color: %3$s; box-shadow: none; }"
 		"window.dolphin headerbar { border: none; }"
 		".dolphin-pages { background: %2$s; }"
 		".dolphin-tab { background: %1$s; }"
 		".dolphin-tab.active { background: %2$s; }"
 		".dolphin-bar button { background: none; border: none; box-shadow: none; outline: none; border-radius: 0;"
-		" min-width: 0; min-height: 0; padding: 0; font-size: 12px; font-weight: normal; color: %4$s; }"
+		" min-width: 0; min-height: 0; padding: 0; font-size: %7$dpx; font-weight: normal; color: %4$s; }"
 		".dolphin-bar button.title { padding: 0 0 0 10px; }"
-		".dolphin-bar button image { -gtk-icon-size: 12px; }"
+		".dolphin-bar button image { -gtk-icon-size: %7$dpx; }"
 		".dolphin-tab.active button.title { color: %3$s; }"
-		".dolphin-line { min-height: 26px; font-size: 12px; }"
-		".dolphin-mode { min-width: 54px; padding-left: 10px; font-weight: 500; color: %3$s; }"
-		".dolphin-side { min-width: 66px; padding-right: 10px; color: %4$s; }"
-		".dolphin-line button { min-width: 24px; }"
-		".dolphin-line button.percent { min-width: 42px; font-feature-settings: \"tnum\"; }"
+		".dolphin-line { min-height: %9$dpx; font-size: %7$dpx; }"
+		".dolphin-mode { min-width: %10$dpx; padding-left: 10px; font-weight: 500; color: %3$s; }"
+		".dolphin-side { min-width: %11$dpx; padding-right: 10px; color: %4$s; }"
+		".dolphin-line button { min-width: %12$dpx; }"
+		".dolphin-line button.percent { min-width: %13$dpx; font-feature-settings: \"tnum\"; }"
 		".dolphin-address.editing { background: %2$s; }"
 		".dolphin-address entry { background: none; border: none; box-shadow: none; outline: none; border-radius: 0;"
-		" min-height: 0; padding: 0 6px; font-size: 13px; color: %3$s; }"
-		".dolphin-message { padding: 0 6px; font-size: 13px; color: %3$s; }"
+		" min-height: 0; padding: 0 6px; font-size: %8$dpx; color: %3$s; }"
+		".dolphin-message { padding: 0 6px; font-size: %8$dpx; color: %3$s; }"
 		".dolphin-message.error { color: %5$s; }"
 		".dolphin-address.alone entry, .dolphin-address.alone .dolphin-message { padding-left: 10px; }",
-		bar, page, ink, quiet, error);
+		bar, page, ink, quiet, error, font, look.size, scaled(13), scaled(26), scaled(54), scaled(66), scaled(24), scaled(42));
+	g_free(font);
 	gtk_css_provider_load_from_string(pod.css, css);
 	g_free(css);
 }
@@ -297,44 +320,44 @@ static int digitOf(guint keycode) {
 	return 0;
 }
 
-static const char *actionFor(guint key, guint keycode, GdkModifierType held) {
+static guint plainKey(guint key) {
+	switch (key) {
+		case GDK_KEY_ISO_Left_Tab:
+			return GDK_KEY_Tab;
+		case GDK_KEY_KP_Add:
+			return GDK_KEY_plus;
+		case GDK_KEY_KP_Subtract:
+			return GDK_KEY_minus;
+		case GDK_KEY_KP_Enter:
+			return GDK_KEY_Return;
+		default:
+			return gdk_keyval_to_lower(key);
+	}
+}
+
+static gboolean changesWithShift(guint key) {
+	gunichar letter = gdk_keyval_to_unicode(key);
+	return !g_unichar_isgraph(letter) || g_unichar_isalpha(letter);
+}
+
+static const char *actionFor(guint pressed, guint keycode, GdkModifierType modifiers) {
 	static char tabAction[] = "tab_0";
-	gboolean shift = (held & GDK_SHIFT_MASK) != 0;
-	held &= GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK;
-	if (held == GDK_ALT_MASK) {
-		return key == GDK_KEY_Left ? "back" : key == GDK_KEY_Right ? "forward" : NULL;
-	}
-	if (held == 0 && (key == GDK_KEY_F5 || key == GDK_KEY_F3)) {
-		return key == GDK_KEY_F5 ? "reload" : "find_next";
-	}
-	if (held != GDK_CONTROL_MASK) {
-		return NULL;
+	guint key = plainKey(pressed);
+	int held = (modifiers & GDK_CONTROL_MASK ? heldControl : 0) | (modifiers & GDK_ALT_MASK ? heldAlt : 0) |
+		(modifiers & GDK_SHIFT_MASK ? heldShift : 0) | (modifiers & GDK_SUPER_MASK ? heldCommand : 0);
+	int compared = changesWithShift(key) ? held : held & ~heldShift;
+	for (guint i = 0; i < look.shortcuts->len; i++) {
+		Shortcut *shortcut = &g_array_index(look.shortcuts, Shortcut, i);
+		if (shortcut->key == key && (shortcut->held == held || shortcut->held == compared)) {
+			return shortcut->action;
+		}
 	}
 	int digit = digitOf(keycode);
-	if (digit > 0 && !shift) {
+	if (digit > 0 && held == heldControl) {
 		tabAction[4] = (char)('0' + digit);
 		return tabAction;
 	}
-	switch (gdk_keyval_to_lower(key)) {
-		case GDK_KEY_t:
-			return shift ? "reopen_tab" : "new_tab";
-		case GDK_KEY_w:
-			return shift ? NULL : "close_tab";
-		case GDK_KEY_l:
-			return "focus_url";
-		case GDK_KEY_r:
-			return "reload";
-		case GDK_KEY_f:
-			return "find";
-		case GDK_KEY_g:
-			return "find_next";
-		case GDK_KEY_Tab:
-			return "next_tab";
-		case GDK_KEY_ISO_Left_Tab:
-			return "previous_tab";
-		default:
-			return NULL;
-	}
+	return NULL;
 }
 
 static gboolean keyPressed(GtkEventControllerKey *keys, guint key, guint keycode, GdkModifierType held, gpointer data) {
@@ -396,7 +419,7 @@ static void addTabItem(void) {
 	gtk_box_append(GTK_BOX(item), title);
 
 	GtkWidget *close = iconButton("window-close-symbolic", "Close tab", G_CALLBACK(tabClosed));
-	gtk_widget_set_size_request(close, 24, -1);
+	gtk_widget_set_size_request(close, scaled(24), -1);
 	gtk_box_append(GTK_BOX(item), close);
 
 	g_object_set_data(G_OBJECT(item), "title", title);
@@ -1191,6 +1214,52 @@ static void wipeVisitedSites(WebKitNetworkSession *session) {
 	g_main_loop_unref(wait);
 }
 
+void podSetLook(const char *theme, const char *font, int size, const char *colors) {
+	look.theme = g_strdup(theme);
+	look.font = g_strdup(font);
+	look.size = size;
+	look.colors = g_strsplit(colors, " ", -1);
+	for (char **color = look.colors; *color; color++) {
+		char *hex = g_strconcat("#", *color, NULL);
+		g_free(*color);
+		*color = hex;
+	}
+}
+
+static guint keyNamed(const char *name) {
+	static const struct {
+		const char *name;
+		guint key;
+	} named[] = {
+		{"tab", GDK_KEY_Tab}, {"enter", GDK_KEY_Return}, {"space", GDK_KEY_space}, {"plus", GDK_KEY_plus}, {"minus", GDK_KEY_minus},
+		{"left", GDK_KEY_Left}, {"right", GDK_KEY_Right}, {"up", GDK_KEY_Up}, {"down", GDK_KEY_Down}, {"home", GDK_KEY_Home},
+		{"end", GDK_KEY_End}, {"pageup", GDK_KEY_Page_Up}, {"pagedown", GDK_KEY_Page_Down},
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(named); i++) {
+		if (g_str_equal(name, named[i].name)) {
+			return named[i].key;
+		}
+	}
+	if (g_utf8_strlen(name, -1) == 1) {
+		return gdk_unicode_to_keyval(g_utf8_get_char(name));
+	}
+	return GDK_KEY_F1 + (guint)atoi(name + 1) - 1;
+}
+
+void podSetShortcuts(const char *text) {
+	look.shortcuts = g_array_new(FALSE, FALSE, sizeof(Shortcut));
+	char **lines = g_strsplit(text, "\n", -1);
+	for (char **line = lines; *line; line++) {
+		char **parts = g_strsplit(*line, " ", 3);
+		if (g_strv_length(parts) == 3) {
+			Shortcut shortcut = {atoi(parts[0]) & allHeld, keyNamed(parts[1]), g_strdup(parts[2])};
+			g_array_append_val(look.shortcuts, shortcut);
+		}
+		g_strfreev(parts);
+	}
+	g_strfreev(lines);
+}
+
 void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const char *windowState) {
 	g_set_prgname(APP_ID);
 	g_set_application_name("Dolphin");
@@ -1204,7 +1273,11 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const
 	pod.css = gtk_css_provider_new();
 	gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(pod.css),
 	                                           GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-	followSystemScheme();
+	if (g_str_equal(look.theme, "system")) {
+		followSystemScheme();
+	} else {
+		g_object_set(gtk_settings_get_default(), PREFERS_DARK, g_str_equal(look.theme, "dark"), NULL);
+	}
 	useColors();
 	g_signal_connect(gtk_settings_get_default(), "notify::" PREFERS_DARK, G_CALLBACK(useColors), NULL);
 

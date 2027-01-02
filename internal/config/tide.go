@@ -28,6 +28,8 @@ type Tide struct {
 	Binds         map[string]string
 	Searches      map[string]string // prefix -> search URL
 	Zoom          map[string]int
+	Shortcuts     map[string]string
+	Look          Look
 }
 
 func DefaultTide() Tide {
@@ -43,6 +45,8 @@ func DefaultTide() Tide {
 		Binds:         DefaultBinds(),
 		Searches:      make(map[string]string),
 		Zoom:          make(map[string]int),
+		Shortcuts:     DefaultShortcuts(),
+		Look:          DefaultLook(),
 	}
 }
 
@@ -79,50 +83,12 @@ func readTide(from io.Reader) (Tide, []string, error) {
 			continue
 		}
 
-		if strings.HasPrefix(line, "search") || strings.HasPrefix(line, "search\t") {
-			fields := strings.Fields(line)
-			if len(fields) >= 3 {
-				t.Searches[strings.ToLower(fields[1])] = fields[2]
-			} else {
-				warn("expected 'search <prefix> <url>'")
-			}
-			continue
-		}
-
-		if fields := strings.Fields(line); len(fields) == 3 && fields[0] == "bind" {
-			if err := t.bind(fields[1], fields[2]); err != nil {
+		fields := strings.Fields(line)
+		if slices.Contains(lineSettings, fields[0]) {
+			if err := t.readLine(fields[0], fields[1:]); err != nil {
 				warn("%v", err)
 			}
 			continue
-		}
-
-		if fields := strings.Fields(line); len(fields) == 3 && fields[0] == "zoom" {
-			percent, err := parseZoom(fields[2])
-			if err != nil {
-				warn("%v", err)
-			} else if percent != NormalZoom {
-				t.Zoom[strings.ToLower(fields[1])] = percent
-			}
-			continue
-		}
-
-		if fields := strings.Fields(line); len(fields) == 2 {
-			switch fields[0] {
-			case "allow_http":
-				t.AllowHTTP[strings.ToLower(fields[1])] = true
-				continue
-			case "blocklist":
-				t.Blocklists = append(t.Blocklists, fields[1])
-				continue
-			case "allow_ads":
-				host := strings.ToLower(fields[1])
-				if addr.IsDomain(host) {
-					t.AllowAds[host] = struct{}{}
-				} else {
-					warn("allow_ads needs a site like example.com, not %q", fields[1])
-				}
-				continue
-			}
 		}
 
 		key, val, ok := strings.Cut(line, "=")
@@ -152,6 +118,10 @@ func readTide(from io.Reader) (Tide, []string, error) {
 			t.RestoreTabs = parseBool(val, t.RestoreTabs)
 		case "letter_keys":
 			t.LetterKeys = parseBool(val, t.LetterKeys)
+		case "theme", "font", "font_size":
+			if err := t.Look.read(key, val); err != nil {
+				warn("%v", err)
+			}
 		case "cookies":
 			v := strings.ToLower(val)
 			if v == "persistent" || v == "session" || v == "none" {
@@ -165,6 +135,42 @@ func readTide(from io.Reader) (Tide, []string, error) {
 	}
 
 	return t, problems, scanner.Err()
+}
+
+func (t *Tide) readLine(name string, fields []string) error {
+	switch name {
+	case "bind":
+		return t.readBind(fields)
+	case "shortcut":
+		return t.readShortcut(fields)
+	case "color":
+		return t.Look.readColor(fields)
+	case "zoom":
+		return t.readZoom(fields)
+	case "search":
+		if len(fields) < 2 {
+			return fmt.Errorf("expected 'search <prefix> <url>'")
+		}
+		t.Searches[strings.ToLower(fields[0])] = fields[1]
+		return nil
+	}
+
+	if len(fields) != 1 {
+		return fmt.Errorf("expected one value after %s", name)
+	}
+	switch value := fields[0]; name {
+	case "allow_http":
+		t.AllowHTTP[strings.ToLower(value)] = true
+	case "blocklist":
+		t.Blocklists = append(t.Blocklists, value)
+	case "allow_ads":
+		host := strings.ToLower(value)
+		if !addr.IsDomain(host) {
+			return fmt.Errorf("allow_ads needs a site like example.com, not %q", value)
+		}
+		t.AllowAds[host] = struct{}{}
+	}
+	return nil
 }
 
 func (t Tide) AllowsHTTP(host string) bool {

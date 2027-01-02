@@ -3,6 +3,7 @@ package engine
 import (
 	"dolphin/internal/addr"
 	"dolphin/internal/blocker"
+	"dolphin/internal/config"
 )
 
 type TabLabel struct {
@@ -38,6 +39,8 @@ type Pod interface {
 type PodOptions struct {
 	DataDir       string
 	WindowState   string
+	Look          config.Look
+	Shortcuts     []config.Shortcut
 	SaveHistory   bool
 	Cookies       string
 	FiltersDir    string

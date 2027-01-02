@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"dolphin/internal/addr"
@@ -13,7 +14,10 @@ import (
 	"dolphin/internal/config"
 )
 
-var needsRestart = []string{"adblock", "update_filters", "cookies", "allow_ads", "blocklist", "letter_keys", "bind"}
+var needsRestart = []string{
+	"adblock", "update_filters", "cookies", "allow_ads", "blocklist", "letter_keys", "bind",
+	"theme", "font", "font_size", "color", "shortcut",
+}
 
 type settingOption struct{ Value, Label string }
 
@@ -65,6 +69,15 @@ func settingsOf(t config.Tide) []setting {
 		{Name: "save_history", Label: "Keep visited pages", Hint: "And finished downloads. Turning this off deletes both lists", Value: answer[t.SaveHistory], Options: yesNo},
 		{Name: "cookies", Label: "Keep cookies", Hint: "They keep you signed in", Value: t.Cookies,
 			Options: []settingOption{{"persistent", "Yes"}, {"session", "Until closed"}, {"none", "No"}}},
+		{Name: "theme", Label: "Look", Value: t.Look.Theme,
+			Options: []settingOption{{"system", "Like the system"}, {"light", "Light"}, {"dark", "Dark"}}},
+		{Name: "font", Label: "Font", Hint: "The name of a font on this computer", Value: t.Look.Font, Empty: "The system font"},
+		{Name: "font_size", Label: "Font size", Hint: "For Dolphin itself, from 9 to 24. Websites keep theirs",
+			Value: strconv.Itoa(t.Look.Size), Empty: strconv.Itoa(config.NormalSize)},
+		{Name: "color", Label: "Colors", Hint: "A part, its color in light and in dark on each line: " + strings.Join(config.ColorNames, ", "),
+			Value: strings.Join(t.Look.OwnColors(), "\n"), Empty: "bar #ececec #262626", Lines: true},
+		{Name: "shortcut", Label: "Shortcuts", Hint: "Keys and an action on each line: " + strings.Join(config.ShortcutActions(), ", "),
+			Value: strings.Join(t.OwnShortcuts(), "\n"), Empty: config.ShortcutExample(), Lines: true},
 		{Name: "zoom", Label: "Zoom", Hint: "A site and a percentage on each line. The buttons at the bottom right fill this in",
 			Value: strings.Join(t.ZoomLines(), "\n"), Empty: "example.com 125", Lines: true},
 		{Name: "letter_keys", Label: "Single-letter keys", Hint: "Control Dolphin with j, k, f and others. Turn this off for games and sites with their own shortcuts",

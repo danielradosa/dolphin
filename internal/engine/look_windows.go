@@ -2,10 +2,13 @@ package engine
 
 import (
 	"fmt"
+	"strconv"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"dolphin/internal/config"
 )
 
 var (
@@ -61,22 +64,17 @@ type palette struct {
 	bar, page, ink, quiet, problem uint32
 }
 
-var (
-	lightPalette = palette{
-		bar:     colorOf(0xECECEC),
-		page:    colorOf(0xFFFFFF),
-		ink:     colorOf(0x1F1F1F),
-		quiet:   colorOf(0x5A5A5A),
-		problem: colorOf(0xA3201A),
+func paletteOf(look config.Look, dark bool) palette {
+	color := func(name string) uint32 {
+		text := look.Colors[name].Light
+		if dark {
+			text = look.Colors[name].Dark
+		}
+		rgb, _ := strconv.ParseUint(text[1:], 16, 32)
+		return colorOf(uint32(rgb))
 	}
-	darkPalette = palette{
-		bar:     colorOf(0x262626),
-		page:    colorOf(0x1C1C1C),
-		ink:     colorOf(0xEBEBEB),
-		quiet:   colorOf(0xA8A8A8),
-		problem: colorOf(0xFF9C94),
-	}
-)
+	return palette{bar: color("bar"), page: color("page"), ink: color("text"), quiet: color("quiet"), problem: color("error")}
+}
 
 type paintStruct struct {
 	dc        uintptr
@@ -107,12 +105,11 @@ func prefersDark() bool {
 }
 
 func (p *winPod) applyTheme() {
-	dark := int32(0)
-	p.colors = lightPalette
-	if prefersDark() {
+	theme, dark := p.opts.Look.Theme, int32(0)
+	if theme == "dark" || theme == "system" && prefersDark() {
 		dark = 1
-		p.colors = darkPalette
 	}
+	p.colors = paletteOf(p.opts.Look, dark == 1)
 	if p.pageBrush != 0 {
 		deleteObject.Call(p.pageBrush)
 	}
@@ -128,7 +125,11 @@ func (p *winPod) applyTheme() {
 }
 
 func (p *winPod) createFont(size int32, weight uintptr) uintptr {
-	name, _ := windows.UTF16PtrFromString("Segoe UI")
+	family := p.opts.Look.Font
+	if family == "" {
+		family = "Segoe UI"
+	}
+	name, _ := windows.UTF16PtrFromString(family)
 	font, _, _ := createFontW.Call(
 		uintptr(-p.dpiScale(size)), 0, 0, 0,
 		weight, 0, 0, 0, 0, 0, 0, 0, 0,

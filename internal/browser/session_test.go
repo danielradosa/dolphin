@@ -65,7 +65,7 @@ func startDolphin(t *testing.T, folder, settings string) (*Dolphin, *fakePod) {
 		t.Fatal(err)
 	}
 	pod := &fakePod{}
-	d := &Dolphin{cove: cove, tide: tide, skimmer: blocker.NewSkimmer(folder, tide), buoys: map[string]string{},
+	d := &Dolphin{look: tide.Look, cove: cove, tide: tide, skimmer: blocker.NewSkimmer(folder, tide), buoys: map[string]string{},
 		pages: engine.PagePrefix + "secret/", pod: pod, session: loadSession(cove.SessionFile())}
 	d.handleReady()
 	return d, pod
@@ -146,6 +146,16 @@ func TestABrokenSessionFileIsIgnored(t *testing.T) {
 		if d, _ := startDolphin(t, folder, "restore_tabs = yes\n"); len(d.tabs) != 1 || d.activeTab != 0 {
 			t.Errorf("%q: %d tabs, active %d", text, len(d.tabs), d.activeTab)
 		}
+	}
+}
+
+func TestOwnPagesOpenWithAShortcut(t *testing.T) {
+	d, pod := startDolphin(t, t.TempDir(), "")
+	d.handleAction("history")
+	d.handleURLChange(1, d.pages+"history")
+	d.handleAction("downloads")
+	if want := []string{"1 " + d.pages + "blank", "1 " + d.pages + "history", "2 " + d.pages + "downloads"}; !slices.Equal(pod.loaded, want) {
+		t.Errorf("loaded %q, want %q", pod.loaded, want)
 	}
 }
 

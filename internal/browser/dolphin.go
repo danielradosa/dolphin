@@ -33,6 +33,7 @@ type Dolphin struct {
 	lastDownload    int
 
 	failedAddress string
+	look          config.Look
 }
 
 func New(startURL string) (*Dolphin, error) {
@@ -58,6 +59,7 @@ func New(startURL string) (*Dolphin, error) {
 		skimmer:  skimmer,
 		blocks:   blocks.ID,
 		startURL: startURL,
+		look:     tide.Look,
 
 		letterKeys: tide.LetterKeys,
 		session:    loadSession(cove.SessionFile()),
@@ -67,6 +69,8 @@ func New(startURL string) (*Dolphin, error) {
 	opts := engine.PodOptions{
 		DataDir:       cove.EngineDataDir(),
 		WindowState:   d.session.Window,
+		Look:          tide.Look,
+		Shortcuts:     tide.ShortcutList(),
 		SaveHistory:   tide.SaveHistory,
 		Cookies:       tide.Cookies,
 		FiltersDir:    cove.FiltersDir(),
@@ -158,10 +162,14 @@ func (d *Dolphin) handleOpenURL(address string) {
 	if !addr.IsWeb(address) && !strings.HasPrefix(strings.ToLower(address), "file:") {
 		return
 	}
+	d.open(address)
+}
+
+func (d *Dolphin) open(name string) {
 	if tab := d.tabs[d.activeTab]; !addr.IsBlank(tab.url) || !addr.IsBlank(tab.opening) {
 		d.newTab()
 	}
-	d.load(address)
+	d.load(name)
 }
 
 func (d *Dolphin) load(name string) {
@@ -224,6 +232,8 @@ func (d *Dolphin) handleAction(name string) {
 		d.pod.Forward()
 	case "reload":
 		d.pod.Reload()
+	case "history", "downloads", "settings":
+		d.open(addr.OwnPrefix + name)
 	case "zoom_in":
 		d.zoomTo(zoomAfter(d.tabs[d.activeTab].zoom))
 	case "zoom_out":

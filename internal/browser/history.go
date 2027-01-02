@@ -122,7 +122,7 @@ func (d *Dolphin) handleProblem(problem engine.Problem) string {
 			tab.visit = nil
 		}
 	}
-	return problemPage(problem)
+	return d.problemPage(problem)
 }
 
 func (d *Dolphin) startVisit(tab *Tab, address string) {

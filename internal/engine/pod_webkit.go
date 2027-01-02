@@ -10,6 +10,8 @@ package engine
 #include <stdint.h>
 #include <stdlib.h>
 
+void podSetLook(const char *theme, const char *font, int size, const char *colors);
+void podSetShortcuts(const char *shortcuts);
 void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const char *windowState);
 void podSetKeys(const char *script);
 void podSetPageScript(const char *script);
@@ -48,11 +50,13 @@ import (
 
 	"dolphin/internal/addr"
 	"dolphin/internal/blocker"
+	"dolphin/internal/config"
 )
 
 const (
 	PagePrefix     = "dolphin://"
 	ChecksRequests = false
+	ownShortcut    = 16
 )
 
 const sendToWebKit = `action => webkit.messageHandlers.dolphin.postMessage(action),
@@ -73,6 +77,8 @@ var activePod *webkitPod
 
 func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 	activePod = &webkitPod{opts: opts, whistles: w}
+	setLook(opts.Look)
+	withCString(shortcutLines(opts.Shortcuts), func(shortcuts *C.char) { C.podSetShortcuts(shortcuts) })
 	withCString(opts.DataDir, func(dir *C.char) {
 		withCString(opts.Cookies, func(cookies *C.char) {
 			withCString(opts.WindowState, func(state *C.char) { C.podCreate(dir, cookies, C.bool(opts.SaveHistory), state) })
@@ -86,6 +92,35 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		withCString(opts.PageScript, func(script *C.char) { C.podSetPageScript(script) })
 	}
 	return activePod, nil
+}
+
+func setLook(look config.Look) {
+	var colors []string
+	for _, name := range config.ColorNames {
+		shade := look.Colors[name]
+		colors = append(colors, shade.Light[1:], shade.Dark[1:])
+	}
+	withCString(look.Theme, func(theme *C.char) {
+		withCString(look.Font, func(font *C.char) {
+			withCString(strings.Join(colors, " "), func(colors *C.char) { C.podSetLook(theme, font, C.int(look.Size), colors) })
+		})
+	})
+}
+
+func shortcutLines(shortcuts []config.Shortcut) string {
+	bits := map[string]int{"cmd": 1, "ctrl": 2, "alt": 4, "shift": 8}
+	var lines []string
+	for _, shortcut := range shortcuts {
+		held := 0
+		for _, name := range shortcut.Modifiers {
+			held |= bits[name]
+		}
+		if shortcut.IsOwn {
+			held |= ownShortcut
+		}
+		lines = append(lines, fmt.Sprintf("%d %s %s", held, shortcut.Key, shortcut.Action))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (p *webkitPod) setFilters(list blocker.BlockList) {

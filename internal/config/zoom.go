@@ -24,6 +24,20 @@ func parseZoom(text string) (int, error) {
 	return percent, nil
 }
 
+func (t Tide) readZoom(fields []string) error {
+	if len(fields) != 2 {
+		return fmt.Errorf("expected 'zoom <site> <percent>'")
+	}
+	percent, err := parseZoom(fields[1])
+	if err != nil {
+		return err
+	}
+	if percent != NormalZoom {
+		t.Zoom[strings.ToLower(fields[0])] = percent
+	}
+	return nil
+}
+
 func (t Tide) ZoomFor(address string) int {
 	if percent, ok := t.Zoom[addr.SiteOf(address)]; ok {
 		return percent

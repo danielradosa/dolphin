@@ -3,19 +3,31 @@
 #import <WebKit/WebKit.h>
 #include "_cgo_export.h"
 
-static const CGFloat lineHeight = 26;
-static const CGFloat modeWidth = 64;
-static const CGFloat sideWidth = 76;
-static const CGFloat zoomButtonWidth = 24;
-static const CGFloat zoomPercentWidth = 42;
-static const CGFloat zoomWidth = 2 * zoomButtonWidth + zoomPercentWidth + 4;
+static const CGFloat normalFontSize = 12;
+static CGFloat fontSize = normalFontSize;
+static NSString *fontName;
+static NSString *themeName;
+static unsigned shades[5][2];
+static NSArray<NSArray<NSString *> *> *shortcuts;
+
+static CGFloat scaled(CGFloat length) {
+	return round(length * fontSize / normalFontSize);
+}
+
+#define lineHeight scaled(26)
+#define modeWidth scaled(64)
+#define sideWidth scaled(76)
+#define zoomButtonWidth scaled(24)
+#define zoomPercentWidth scaled(42)
+#define zoomWidth (2 * zoomButtonWidth + zoomPercentWidth + 4)
+#define tabStripHeight scaled(28)
+#define maxTabWidth scaled(220)
+#define closeWidth scaled(24)
+#define plusWidth scaled(30)
+
 static const CGFloat edgeGap = 10;
 static const CGFloat addressInset = 4;
 static const CGFloat labelPadding = 2;
-static const CGFloat tabStripHeight = 28;
-static const CGFloat maxTabWidth = 220;
-static const CGFloat closeWidth = 24;
-static const CGFloat plusWidth = 30;
 static const NSTimeInterval newTabClickLifetime = 2;
 static const CGFloat signInWidth = 240;
 
@@ -28,6 +40,10 @@ enum {
 	webKitOnlyHTTP = 305,
 	firstErrorStatus = 400,
 };
+
+enum { barShade, pageShade, inkShade, quietShade, errorShade };
+
+enum { heldCommand = 1, heldControl = 2, heldOption = 4, heldShift = 8, ownShortcut = 16 };
 
 @interface TabView : WKWebView
 @property int tab;
@@ -66,7 +82,8 @@ enum {
 
 @end
 
-static NSColor *shade(unsigned light, unsigned dark) {
+static NSColor *shade(int part) {
+	unsigned light = shades[part][0], dark = shades[part][1];
 	return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
 		NSAppearanceName match = [appearance
 			bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
@@ -79,23 +96,35 @@ static NSColor *shade(unsigned light, unsigned dark) {
 }
 
 static NSColor *barColor(void) {
-	return shade(0xECECEC, 0x262626);
+	return shade(barShade);
 }
 
 static NSColor *pageColor(void) {
-	return shade(0xFFFFFF, 0x1C1C1C);
+	return shade(pageShade);
 }
 
 static NSColor *inkColor(void) {
-	return shade(0x1F1F1F, 0xEBEBEB);
+	return shade(inkShade);
 }
 
 static NSColor *quietColor(void) {
-	return shade(0x5A5A5A, 0xA8A8A8);
+	return shade(quietShade);
 }
 
 static NSColor *errorColor(void) {
-	return shade(0xA3201A, 0xFF9C94);
+	return shade(errorShade);
+}
+
+static NSFont *fontOf(CGFloat size, NSFontWeight weight) {
+	CGFloat points = size * fontSize / normalFontSize;
+	if (fontName.length > 0 && [NSFontManager.sharedFontManager.availableFontFamilies containsObject:fontName]) {
+		NSInteger step = weight > NSFontWeightRegular ? 6 : 5;
+		NSFont *font = [NSFontManager.sharedFontManager fontWithFamily:fontName traits:0 weight:step size:points];
+		if (font) {
+			return font;
+		}
+	}
+	return [NSFont systemFontOfSize:points weight:weight];
 }
 
 @interface FillView : NSView
@@ -235,6 +264,30 @@ static int tabNumberOf(NSEvent *event) {
 	}
 }
 
+static NSString *menuKey(NSString *name) {
+	static NSDictionary<NSString *, NSNumber *> *named;
+	if (!named) {
+		named = @{
+			@"tab" : @(NSTabCharacter), @"enter" : @(NSCarriageReturnCharacter), @"space" : @(' '),
+			@"plus" : @('+'), @"minus" : @('-'),
+			@"left" : @(NSLeftArrowFunctionKey), @"right" : @(NSRightArrowFunctionKey),
+			@"up" : @(NSUpArrowFunctionKey), @"down" : @(NSDownArrowFunctionKey),
+			@"home" : @(NSHomeFunctionKey), @"end" : @(NSEndFunctionKey),
+			@"pageup" : @(NSPageUpFunctionKey), @"pagedown" : @(NSPageDownFunctionKey),
+		};
+	}
+	unichar key = named[name].unsignedShortValue;
+	if (!key && name.length > 1 && [name hasPrefix:@"f"]) {
+		key = (unichar)(NSF1FunctionKey + [name substringFromIndex:1].intValue - 1);
+	}
+	return key ? [NSString stringWithCharacters:&key length:1] : name;
+}
+
+static NSEventModifierFlags menuModifiers(int held) {
+	return (held & heldCommand ? NSEventModifierFlagCommand : 0) | (held & heldControl ? NSEventModifierFlagControl : 0) |
+		(held & heldOption ? NSEventModifierFlagOption : 0) | (held & heldShift ? NSEventModifierFlagShift : 0);
+}
+
 static BOOL isFnControl(NSEvent *event, unsigned short key) {
 	NSEventModifierFlags modifiers = NSEventModifierFlagCommand | NSEventModifierFlagShift |
 		NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagFunction;
@@ -314,6 +367,8 @@ static void wipeSavedCookies(void) {
 
 - (void)buildMenu {
 	NSMenu *app = [NSMenu new];
+	[self add:@"Settings" action:@"settings" to:app];
+	[app addItem:NSMenuItem.separatorItem];
 	[app addItemWithTitle:@"Quit Dolphin" action:@selector(terminate:) keyEquivalent:@"q"];
 
 	NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
@@ -326,22 +381,27 @@ static void wipeSavedCookies(void) {
 	[edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
 
 	NSMenu *tabs = [[NSMenu alloc] initWithTitle:@"Tabs"];
-	NSEventModifierFlags command = NSEventModifierFlagCommand, control = NSEventModifierFlagControl;
-	NSEventModifierFlags shift = NSEventModifierFlagShift;
-	[self add:@"New Tab" action:@"new_tab" key:@"t" with:command to:tabs];
-	[self add:@"Close Tab" action:@"close_tab" key:@"w" with:command to:tabs];
-	[self add:@"Reopen Closed Tab" action:@"reopen_tab" key:@"t" with:command | shift to:tabs];
+	[self add:@"New Tab" action:@"new_tab" to:tabs];
+	[self add:@"Close Tab" action:@"close_tab" to:tabs];
+	[self add:@"Reopen Closed Tab" action:@"reopen_tab" to:tabs];
 	[tabs addItem:NSMenuItem.separatorItem];
-	[self add:@"Next Tab" action:@"next_tab" key:@"\t" with:control to:tabs];
-	[self add:@"Previous Tab" action:@"previous_tab" key:@"\t" with:control | shift to:tabs];
+	[self add:@"Next Tab" action:@"next_tab" to:tabs];
+	[self add:@"Previous Tab" action:@"previous_tab" to:tabs];
 
 	NSMenu *page = [[NSMenu alloc] initWithTitle:@"Page"];
-	[self add:@"Address Bar" action:@"focus_url" key:@"l" with:command to:page];
-	[self add:@"Reload" action:@"reload" key:@"r" with:command to:page];
-	[self add:@"Back" action:@"back" key:@"[" with:command to:page];
-	[self add:@"Forward" action:@"forward" key:@"]" with:command to:page];
-	[self add:@"Find" action:@"find" key:@"f" with:command to:page];
-	[self add:@"Find Next" action:@"find_next" key:@"g" with:command to:page];
+	[self add:@"Address Bar" action:@"focus_url" to:page];
+	[self add:@"Reload" action:@"reload" to:page];
+	[self add:@"Back" action:@"back" to:page];
+	[self add:@"Forward" action:@"forward" to:page];
+	[self add:@"Find" action:@"find" to:page];
+	[self add:@"Find Next" action:@"find_next" to:page];
+	[page addItem:NSMenuItem.separatorItem];
+	[self add:@"Zoom In" action:@"zoom_in" to:page];
+	[self add:@"Zoom Out" action:@"zoom_out" to:page];
+	[self add:@"Actual Size" action:@"zoom_reset" to:page];
+	[page addItem:NSMenuItem.separatorItem];
+	[self add:@"History" action:@"history" to:page];
+	[self add:@"Downloads" action:@"downloads" to:page];
 
 	NSMenu *window = [[NSMenu alloc] initWithTitle:@"Window"];
 	[window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
@@ -375,15 +435,31 @@ static void wipeSavedCookies(void) {
 	return YES;
 }
 
-- (void)add:(NSString *)title
-     action:(NSString *)name
-        key:(NSString *)key
-       with:(NSEventModifierFlags)modifiers
-         to:(NSMenu *)menu {
-	NSMenuItem *item = [menu addItemWithTitle:title action:@selector(runAction:) keyEquivalent:key];
-	item.keyEquivalentModifierMask = modifiers;
+- (void)add:(NSString *)title action:(NSString *)name to:(NSMenu *)menu {
+	NSMenuItem *shown = [self itemNamed:title action:name in:menu];
+	for (NSArray<NSString *> *shortcut in shortcuts) {
+		if (![shortcut[2] isEqualToString:name]) {
+			continue;
+		}
+		NSMenuItem *item = shown;
+		if (shown.keyEquivalent.length > 0) {
+			item = [self itemNamed:title action:name in:menu];
+			item.hidden = YES;
+			item.allowsKeyEquivalentWhenHidden = YES;
+		}
+		if (@available(macOS 12.0, *)) {
+			item.allowsAutomaticKeyEquivalentLocalization = !(shortcut[0].intValue & ownShortcut);
+		}
+		item.keyEquivalent = menuKey(shortcut[1]);
+		item.keyEquivalentModifierMask = menuModifiers(shortcut[0].intValue);
+	}
+}
+
+- (NSMenuItem *)itemNamed:(NSString *)title action:(NSString *)name in:(NSMenu *)menu {
+	NSMenuItem *item = [menu addItemWithTitle:title action:@selector(runAction:) keyEquivalent:@""];
 	item.representedObject = name;
 	item.target = self;
+	return item;
 }
 
 - (void)runAction:(NSMenuItem *)item {
@@ -416,11 +492,10 @@ static void wipeSavedCookies(void) {
 			return nil;
 		}
 		int number = tabNumberOf(event);
-		if (number > 0) {
+		if (number > 0 && ![NSApp.mainMenu performKeyEquivalent:event]) {
 			[self runActionNamed:[NSString stringWithFormat:@"tab_%d", number]];
-			return nil;
 		}
-		return event;
+		return number > 0 ? nil : event;
 	}];
 	[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskOtherMouseUp
 	                                      handler:^NSEvent *(NSEvent *event) {
@@ -487,14 +562,14 @@ static void wipeSavedCookies(void) {
 	[content addSubview:line];
 
 	self.mode = @"";
-	self.modeLabel = [self labelWithFont:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]
+	self.modeLabel = [self labelWithFont:fontOf(12, NSFontWeightMedium)
 	                               color:inkColor()
-	                               frame:NSMakeRect(edgeGap - 2, 4, modeWidth - edgeGap, 16)];
+	                               frame:NSMakeRect(edgeGap - 2, scaled(4), modeWidth - edgeGap, scaled(16))];
 	[line addSubview:self.modeLabel];
 
-	self.sideLabel = [self labelWithFont:[NSFont systemFontOfSize:12]
+	self.sideLabel = [self labelWithFont:fontOf(12, NSFontWeightRegular)
 	                               color:quietColor()
-	                               frame:NSMakeRect(width - zoomWidth - sideWidth, 4, sideWidth - edgeGap + 2, 16)];
+	                               frame:NSMakeRect(width - zoomWidth - sideWidth, scaled(4), sideWidth - edgeGap + 2, scaled(16))];
 	self.sideLabel.alignment = NSTextAlignmentRight;
 	self.sideLabel.autoresizingMask = NSViewMinXMargin;
 	[line addSubview:self.sideLabel];
@@ -506,8 +581,8 @@ static void wipeSavedCookies(void) {
 	self.addressBox.autoresizingMask = NSViewWidthSizable;
 	[line addSubview:self.addressBox];
 
-	NSRect inner = NSMakeRect(0, 4, box.size.width, 17);
-	self.message = [self labelWithFont:[NSFont systemFontOfSize:13] color:inkColor() frame:inner];
+	NSRect inner = NSMakeRect(0, scaled(4), box.size.width, scaled(17));
+	self.message = [self labelWithFont:fontOf(13, NSFontWeightRegular) color:inkColor() frame:inner];
 	self.message.autoresizingMask = NSViewWidthSizable;
 	self.message.hidden = YES;
 	[self.addressBox addSubview:self.message];
@@ -518,10 +593,11 @@ static void wipeSavedCookies(void) {
 	self.urlBar.bordered = NO;
 	self.urlBar.drawsBackground = NO;
 	self.urlBar.focusRingType = NSFocusRingTypeNone;
-	self.urlBar.font = [NSFont systemFontOfSize:13];
+	self.urlBar.font = fontOf(13, NSFontWeightRegular);
 	self.urlBar.textColor = inkColor();
 	self.urlBar.automaticTextCompletionEnabled = NO;
-	self.urlBar.cell.usesSingleLineMode = YES;
+	self.urlBar.cell.usesSingleLineMode = NO;
+	self.urlBar.cell.wraps = NO;
 	self.urlBar.cell.scrollable = YES;
 	self.urlBar.cell.lineBreakMode = NSLineBreakByTruncatingTail;
 	self.urlBar.cell.sendsActionOnEndEditing = NO;
@@ -548,14 +624,14 @@ static void wipeSavedCookies(void) {
 	self.zoomPercent = [NSButton buttonWithTitle:@"100%" target:self action:@selector(resetZoom)];
 	self.zoomPercent.bordered = NO;
 	self.zoomPercent.refusesFirstResponder = YES;
-	self.zoomPercent.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightRegular];
+	self.zoomPercent.font = fontOf(12, NSFontWeightRegular);
 	self.zoomPercent.contentTintColor = quietColor();
 	self.zoomPercent.toolTip = @"Back to 100%";
 
 	CGFloat left = line.bounds.size.width - zoomWidth;
-	out.frame = NSMakeRect(left, 3, zoomButtonWidth, 20);
-	self.zoomPercent.frame = NSMakeRect(left + zoomButtonWidth, 3, zoomPercentWidth, 20);
-	in.frame = NSMakeRect(left + zoomButtonWidth + zoomPercentWidth, 3, zoomButtonWidth, 20);
+	out.frame = NSMakeRect(left, scaled(3), zoomButtonWidth, scaled(20));
+	self.zoomPercent.frame = NSMakeRect(left + zoomButtonWidth, scaled(3), zoomPercentWidth, scaled(20));
+	in.frame = NSMakeRect(left + zoomButtonWidth + zoomPercentWidth, scaled(3), zoomButtonWidth, scaled(20));
 	for (NSView *part in @[ out, self.zoomPercent, in ]) {
 		part.autoresizingMask = NSViewMinXMargin;
 		[line addSubview:part];
@@ -579,9 +655,11 @@ static void wipeSavedCookies(void) {
 	CGFloat left = alone ? 0 : modeWidth, inset = alone ? edgeGap - labelPadding : addressInset;
 	CGFloat width = self.addressBox.superview.bounds.size.width - left - sideWidth - zoomWidth;
 	self.addressBox.frame = NSMakeRect(left, 0, width, lineHeight);
+	CGFloat baseline = NSMaxY(self.sideLabel.frame) - self.sideLabel.firstBaselineOffsetFromTop;
 	for (NSView *view in @[ self.message, self.urlBar ]) {
 		NSRect frame = view.frame;
 		frame.origin.x = inset;
+		frame.origin.y = round(baseline + view.firstBaselineOffsetFromTop - frame.size.height);
 		frame.size.width = width - 2 * inset;
 		view.frame = frame;
 	}
@@ -611,7 +689,7 @@ static void wipeSavedCookies(void) {
 - (NSButton *)buttonWithSymbol:(NSString *)symbol named:(NSString *)name action:(SEL)action {
 	NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:name];
 	NSButton *button = [NSButton buttonWithImage:image target:self action:action];
-	button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightRegular];
+	button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10 * fontSize / normalFontSize weight:NSFontWeightRegular];
 	button.contentTintColor = quietColor();
 	button.bordered = NO;
 	button.refusesFirstResponder = YES;
@@ -639,7 +717,7 @@ static void wipeSavedCookies(void) {
 	item.title = [NSButton buttonWithTitle:@"" target:self action:@selector(pickTab:)];
 	item.title.bordered = NO;
 	item.title.refusesFirstResponder = YES;
-	item.title.font = [NSFont systemFontOfSize:12];
+	item.title.font = fontOf(12, NSFontWeightRegular);
 	item.title.alignment = NSTextAlignmentLeft;
 	item.title.cell.lineBreakMode = NSLineBreakByTruncatingTail;
 	item.close = [self buttonWithSymbol:@"xmark" named:@"Close tab" action:@selector(closeTabItem:)];
@@ -658,11 +736,11 @@ static void wipeSavedCookies(void) {
 	CGFloat x = 0;
 	for (TabItem *item in self.tabItems) {
 		item.frame = NSMakeRect(x, 0, width, tabStripHeight);
-		item.title.frame = NSMakeRect(8, 4, MAX(0, width - closeWidth - 10), 20);
-		item.close.frame = NSMakeRect(width - closeWidth, 4, 20, 20);
+		item.title.frame = NSMakeRect(8, scaled(4), MAX(0, width - closeWidth - 10), scaled(20));
+		item.close.frame = NSMakeRect(width - closeWidth, scaled(4), scaled(20), scaled(20));
 		x += width;
 	}
-	self.plus.frame = NSMakeRect(x + 5, 4, 20, 20);
+	self.plus.frame = NSMakeRect(x + 5, scaled(4), scaled(20), scaled(20));
 }
 
 - (void)windowDidResize:(NSNotification *)note {
@@ -1062,6 +1140,11 @@ static void wipeSavedCookies(void) {
 
 - (void)controlTextDidChange:(NSNotification *)note {
 	self.typing = YES;
+	NSText *editor = self.urlBar.currentEditor;
+	NSArray<NSString *> *lines = [editor.string componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
+	if (lines.count > 1) {
+		editor.string = [lines componentsJoinedByString:@" "];
+	}
 }
 
 - (void)controlTextDidEndEditing:(NSNotification *)note {
@@ -1461,9 +1544,34 @@ static void wipeSavedCookies(void) {
 
 @end
 
+void podSetLook(const char *theme, const char *font, int size, const char *colors) {
+	themeName = text(theme);
+	fontName = text(font);
+	fontSize = size;
+	NSArray<NSString *> *parts = [text(colors) componentsSeparatedByString:@" "];
+	for (NSUInteger i = 0; i < parts.count; i++) {
+		[[NSScanner scannerWithString:parts[i]] scanHexInt:&shades[i / 2][i % 2]];
+	}
+}
+
+void podSetShortcuts(const char *lines) {
+	NSMutableArray *all = [NSMutableArray new];
+	for (NSString *line in [text(lines) componentsSeparatedByString:@"\n"]) {
+		NSArray *parts = [line componentsSeparatedByString:@" "];
+		if (parts.count == 3) {
+			[all addObject:parts];
+		}
+	}
+	shortcuts = all;
+}
+
 void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const char *windowState) {
 	[NSApplication sharedApplication];
 	NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+	if (![themeName isEqualToString:@"system"]) {
+		BOOL dark = [themeName isEqualToString:@"dark"];
+		NSApp.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+	}
 	pod = [MacPod new];
 	pod.cookies = text(cookies);
 	pod.saveHistory = saveHistory;

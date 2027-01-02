@@ -10,7 +10,7 @@ import (
 
 func testDolphin() *Dolphin {
 	tide := config.DefaultTide()
-	return &Dolphin{pages: engine.PagePrefix + "secret/", tide: tide, blocks: "some", buoys: map[string]string{}}
+	return &Dolphin{look: tide.Look, pages: engine.PagePrefix + "secret/", tide: tide, blocks: "some", buoys: map[string]string{}}
 }
 
 func TestAddressesAreLocated(t *testing.T) {
@@ -119,9 +119,35 @@ func TestStartPageListsBookmarks(t *testing.T) {
 	}
 }
 
+func TestOwnPagesFollowTheLook(t *testing.T) {
+	d := testDolphin()
+	page := d.page(d.pages + "blank")
+	for _, want := range []string{"color-scheme: light dark;", `--font: "Segoe UI", system-ui`, "--small: 12px;", "--big: 13px;", "--page: light-dark(#ffffff, #1c1c1c);"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("%q is missing in the default look", want)
+		}
+	}
+
+	d.look = config.Look{Theme: "dark", Font: "Helvetica Neue", Size: 18, Colors: map[string]config.Shade{
+		"bar": {Light: "#111111", Dark: "#222222"}, "page": {Light: "#333333", Dark: "#444444"}, "text": {Light: "#555555", Dark: "#666666"},
+		"quiet": {Light: "#777777", Dark: "#888888"}, "error": {Light: "#999999", Dark: "#aaaaaa"},
+	}}
+	page = d.problemPage(engine.Problem{Kind: "no_site", Address: "https://a.com"})
+	for _, want := range []string{"color-scheme: dark;", `--font: "Helvetica Neue", "Segoe UI"`, "--small: 18px;", "--big: 19.5px;",
+		"--page: light-dark(#333333, #444444);", "--ink: light-dark(#555555, #666666);", "--error: light-dark(#999999, #aaaaaa);"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("%q is missing in %s", want, page[:900])
+		}
+	}
+	if script := blankPageScript(d.look); !strings.Contains(script, "color-scheme:dark;background:light-dark(#333333,#444444)") {
+		t.Errorf("empty pages get %s", script)
+	}
+}
+
 func TestProblemPages(t *testing.T) {
+	d := testDolphin()
 	for kind := range problems {
-		page := problemPage(engine.Problem{Kind: kind, Address: "https://a.com:8080/<b>", Detail: "why <i>"})
+		page := d.problemPage(engine.Problem{Kind: kind, Address: "https://a.com:8080/<b>", Detail: "why <i>"})
 		if !strings.Contains(page, "Try again") || strings.Contains(page, "HOST") || strings.Contains(page, "<i>") {
 			t.Errorf("%s: %s", kind, page[strings.Index(page, "<main>"):])
 		}
@@ -138,7 +164,7 @@ func TestProblemPages(t *testing.T) {
 		{engine.Problem{Kind: "unheard of", Address: "file:///x", Detail: "why"}, "This address could not be shown."},
 		{engine.Problem{Kind: "unsafe", Address: "https://a.com", Detail: "expired"}, "expired"},
 	} {
-		if page := problemPage(c.trouble); !strings.Contains(page, c.want) {
+		if page := d.problemPage(c.trouble); !strings.Contains(page, c.want) {
 			t.Errorf("%+v does not say %q", c.trouble, c.want)
 		}
 	}

@@ -98,19 +98,12 @@ const (
 	enKillFocus     = 0x0200
 
 	vkEscape  = 0x1B
-	vkF5      = 0x74
-	vkNumpad0 = 0x60
 	vkNumpad1 = 0x61
 	vkNumpad9 = 0x69
 	vkTab     = 0x09
-
-	vkPlus     = 0xBB
-	vkMinus    = 0xBD
-	vkPadPlus  = 0x6B
-	vkPadMinus = 0x6D
-	vkShift    = 0x10
-	vkMenu     = 0x12
-	keyRepeat  = 1 << 30
+	vkShift   = 0x10
+	vkMenu    = 0x12
+	keyRepeat = 1 << 30
 
 	vkReturn  = 0x0D
 	vkControl = 0x11
@@ -123,6 +116,7 @@ const (
 	messageTime    = 8 * time.Second
 	crashLoopTime  = 10 * time.Second
 	maxUpgrades    = 5
+	normalDPI      = 96
 )
 
 const (
@@ -211,6 +205,7 @@ type winPod struct {
 	pageBrush   uintptr
 	colors      palette
 	opts        PodOptions
+	shortcuts   map[keyPress]string
 	whistles    Whistles
 	environment *edge.ICoreWebView2Environment
 	tabs        map[int]*winTab
@@ -295,6 +290,7 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		firstShow: swShow,
 		hwnd:      hwnd,
 		opts:      opts,
+		shortcuts: shortcutKeys(opts.Shortcuts),
 		whistles:  w,
 		tabs:      make(map[int]*winTab),
 		downloads: make(map[int]*winDownload),
@@ -356,14 +352,13 @@ func (p *winPod) createURLEdit(hInstance uintptr) {
 }
 
 func (p *winPod) dpiScale(px int32) int32 {
-	if getDpiForWindow.Find() != nil {
-		return px
+	dpi := uintptr(normalDPI)
+	if getDpiForWindow.Find() == nil {
+		if found, _, _ := getDpiForWindow.Call(p.hwnd); found != 0 {
+			dpi = found
+		}
 	}
-	dpi, _, _ := getDpiForWindow.Call(p.hwnd)
-	if dpi == 0 {
-		return px
-	}
-	return px * int32(dpi) / 96
+	return px * int32(dpi) * int32(p.opts.Look.Size) / (normalDPI * config.NormalSize)
 }
 
 func (p *winPod) layout() {
@@ -914,39 +909,17 @@ func (p *winPod) shortcut(key uintptr, inPage bool) bool {
 	if !p.ready || keyDown(vkMenu) {
 		return false
 	}
-	control := keyDown(vkControl)
-	shift := keyDown(vkShift)
-	name := ""
-	switch {
-	case !inPage && (key == vkF5 || control && key == 'R'):
-		name = "reload"
-	case !control:
-		return false
-	case !inPage && key == 'F':
-		name = "find"
-	case key == 'L':
-		name = "focus_url"
-	case !shift && key >= '1' && key <= '9':
-		name = fmt.Sprintf("tab_%d", key-'0')
-	case !shift && key >= vkNumpad1 && key <= vkNumpad9:
-		name = fmt.Sprintf("tab_%d", key-vkNumpad1+1)
-	case key == 'T' && shift:
-		name = "reopen_tab"
-	case key == 'T':
-		name = "new_tab"
-	case key == 'W' && !shift:
-		name = "close_tab"
-	case key == vkPlus || key == vkPadPlus:
-		name = "zoom_in"
-	case key == vkMinus || key == vkPadMinus:
-		name = "zoom_out"
-	case !shift && (key == '0' || key == vkNumpad0):
-		name = "zoom_reset"
-	case key == vkTab && shift:
-		name = "previous_tab"
-	case key == vkTab:
-		name = "next_tab"
-	default:
+	pressed := keyPress{key: key, control: keyDown(vkControl), shift: keyDown(vkShift)}
+	name := p.shortcuts[pressed]
+	if name == "" && pressed.control && !pressed.shift {
+		switch {
+		case key >= '1' && key <= '9':
+			name = fmt.Sprintf("tab_%d", key-'0')
+		case key >= vkNumpad1 && key <= vkNumpad9:
+			name = fmt.Sprintf("tab_%d", key-vkNumpad1+1)
+		}
+	}
+	if name == "" || inPage && name == doneByEdge[pressed] {
 		return false
 	}
 	p.later(func() { p.whistles.OnAction(name) })

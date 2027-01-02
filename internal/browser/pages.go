@@ -12,13 +12,21 @@ import (
 	"time"
 
 	"dolphin/internal/addr"
+	"dolphin/internal/config"
 	"dolphin/internal/engine"
 )
 
 //go:embed pages/*.html
 var pageFiles embed.FS
 
-var pageTemplates = template.Must(template.ParseFS(pageFiles, "pages/*.html"))
+var pageTemplates = template.Must(template.New("").
+	Funcs(template.FuncMap{"look": func() pageLook { return pageLook{} }}).
+	ParseFS(pageFiles, "pages/*.html"))
+
+type pageLook struct {
+	Scheme, Font, Small, Big template.CSS
+	Colors                   map[string]config.Shade
+}
 
 type bookmark struct{ Name, Address, Link string }
 
@@ -73,19 +81,19 @@ func (d *Dolphin) page(address string) string {
 	}
 	switch path {
 	case addr.BlankPath:
-		return render("start.html", d.startPage())
+		return d.render("start.html", d.startPage())
 	case addr.SettingsPath:
-		return render("settings.html", d.settingsPage())
+		return d.render("settings.html", d.settingsPage())
 	case addr.HistoryPath:
-		return render("history.html", d.historyPage(time.Now()))
+		return d.render("history.html", d.historyPage(time.Now()))
 	case addr.DownloadsPath:
-		return render("downloads.html", d.downloadsPage(time.Now()))
+		return d.render("downloads.html", d.downloadsPage(time.Now()))
 	case addr.NoSearchPath:
-		return render("problem.html", noSearchProblem)
+		return d.render("problem.html", noSearchProblem)
 	case addr.BadPath:
-		return render("problem.html", badAddressProblem)
+		return d.render("problem.html", badAddressProblem)
 	}
-	return render("problem.html", noPageProblem)
+	return d.render("problem.html", noPageProblem)
 }
 
 func (d *Dolphin) startPage() startPage {
@@ -128,7 +136,7 @@ func (d *Dolphin) nameOf(address string) string {
 	return addr.OwnPrefix + path
 }
 
-func problemPage(t engine.Problem) string {
+func (d *Dolphin) problemPage(t engine.Problem) string {
 	p, ok := problems[t.Kind]
 	if !ok {
 		p = problems["other"]
@@ -149,7 +157,7 @@ func problemPage(t engine.Problem) string {
 	}
 	p.Text, p.Fix = strings.ReplaceAll(p.Text, "HOST", host), strings.ReplaceAll(p.Fix, "HOST", host)
 	p.CanRetry = true
-	return render("problem.html", p)
+	return d.render("problem.html", p)
 }
 
 func statusProblem(status int) problem {
@@ -179,9 +187,34 @@ func statusProblem(status int) problem {
 	return p
 }
 
-func render(name string, data any) string {
+func colorScheme(look config.Look) string {
+	if look.Theme == "system" {
+		return "light dark"
+	}
+	return look.Theme
+}
+
+func (d *Dolphin) pageLook() pageLook {
+	font := `"Segoe UI", system-ui, sans-serif`
+	if d.look.Font != "" {
+		font = `"` + d.look.Font + `", ` + font
+	}
+	size := func(pixels float64) template.CSS {
+		return template.CSS(fmt.Sprintf("%.4gpx", pixels*float64(d.look.Size)/config.NormalSize))
+	}
+	return pageLook{
+		Scheme: template.CSS(colorScheme(d.look)),
+		Font:   template.CSS(font),
+		Small:  size(12),
+		Big:    size(13),
+		Colors: d.look.Colors,
+	}
+}
+
+func (d *Dolphin) render(name string, data any) string {
 	var page strings.Builder
-	if err := pageTemplates.ExecuteTemplate(&page, name, data); err != nil {
+	pages := template.Must(pageTemplates.Clone()).Funcs(template.FuncMap{"look": d.pageLook})
+	if err := pages.ExecuteTemplate(&page, name, data); err != nil {
 		fmt.Fprintln(os.Stderr, "dolphin: page error:", err)
 		return ""
 	}
