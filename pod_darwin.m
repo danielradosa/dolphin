@@ -14,6 +14,7 @@ static const CGFloat maxTabWidth = 220;
 static const CGFloat closeWidth = 24;
 static const CGFloat plusWidth = 30;
 static const NSTimeInterval newTabClickLifetime = 2;
+static const CGFloat signInWidth = 240;
 
 enum {
 	webKitCannotShowURL = 101,
@@ -175,6 +176,7 @@ static NSColor *errorColor(void) {
 @property(copy) NSString *filterID;
 @property(copy) void (^filtersDone)(BOOL ok);
 @property(strong) NSMutableDictionary<NSNumber *, WKDownload *> *downloads;
+@property(strong) NSMutableArray<NSURL *> *waitingURLs;
 @property BOOL ready;
 @property BOOL typing;
 @property BOOL submitting;
@@ -459,6 +461,7 @@ static void wipeSavedCookies(void) {
 	self.config = [self webConfiguration];
 	self.tabs = [NSMutableDictionary new];
 	self.downloads = [NSMutableDictionary new];
+	self.waitingURLs = [NSMutableArray new];
 	self.window.initialFirstResponder = self.urlBar;
 }
 
@@ -782,8 +785,32 @@ static void wipeSavedCookies(void) {
 			self.ready = YES;
 			[self clearMessage];
 			podReady();
+			[self openWaitingURLs];
 		}];
 	}];
+}
+
+- (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
+	[self.waitingURLs addObjectsFromArray:urls];
+	[self openWaitingURLs];
+}
+
+- (void)windowDidEndSheet:(NSNotification *)note {
+	dispatch_async(dispatch_get_main_queue(), ^{ [self openWaitingURLs]; });
+}
+
+- (void)openWaitingURLs {
+	if (!self.ready || self.window.attachedSheet || self.waitingURLs.count == 0) {
+		return;
+	}
+	NSArray<NSURL *> *urls = self.waitingURLs.copy;
+	[self.waitingURLs removeAllObjects];
+	for (NSURL *url in urls) {
+		podOpenURL(chars(url.absoluteString));
+	}
+	if (self.window.miniaturized) {
+		[self.window deminiaturize:nil];
+	}
 }
 
 - (void)applyCookiePolicy:(void (^)(void))done {
@@ -791,9 +818,24 @@ static void wipeSavedCookies(void) {
 		done();
 		return;
 	}
-	[self.config.websiteDataStore.httpCookieStore
-		setCookiePolicy:WKCookiePolicyDisallow
-		completionHandler:done];
+	if (@available(macOS 14.0, *)) {
+		[self.config.websiteDataStore.httpCookieStore
+			setCookiePolicy:WKCookiePolicyDisallow
+			completionHandler:done];
+		return;
+	}
+	done();
+}
+
+- (void)forgetPageCookies {
+	if (@available(macOS 14.0, *)) {
+		return;
+	}
+	if ([self.cookies isEqualToString:@"none"]) {
+		[self.config.websiteDataStore removeDataOfTypes:[NSSet setWithObject:WKWebsiteDataTypeCookies]
+		                                  modifiedSince:NSDate.distantPast
+		                              completionHandler:^{}];
+	}
 }
 
 - (void)applyFilters:(void (^)(BOOL ok))done {
@@ -1177,7 +1219,65 @@ static void wipeSavedCookies(void) {
 	[self showProblem:problemKind(error) detail:error.localizedDescription at:url in:web needsHTTP:noHTTPS];
 }
 
+- (void)webView:(TabView *)web
+	didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+	                completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))answer {
+	NSURLProtectionSpace *place = challenge.protectionSpace;
+	NSArray *withPassword = @[
+		NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM
+	];
+	BOOL isPage = place.isProxy || [place.host caseInsensitiveCompare:web.URL.host ?: @""] == NSOrderedSame;
+	if (![withPassword containsObject:place.authenticationMethod] || !isPage || web != self.web || self.window.attachedSheet) {
+		answer(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+		return;
+	}
+	[self askToSignIn:challenge then:^(NSURLCredential *credential) {
+		answer(NSURLSessionAuthChallengeUseCredential, credential);
+	}];
+}
+
+- (void)askToSignIn:(NSURLAuthenticationChallenge *)challenge then:(void (^)(NSURLCredential *))done {
+	NSURLProtectionSpace *place = challenge.protectionSpace;
+	NSMutableArray<NSString *> *words = [NSMutableArray new];
+	[words addObject:challenge.previousFailureCount > 0
+		? @"This name or password was not accepted. Try again."
+		: @"Sign in with your name and password to open this page."];
+	if (!place.receivesCredentialSecurely) {
+		[words addObject:@"The connection is not encrypted, so others on the network could read the password."];
+	}
+
+	NSTextField *name = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 32, signInWidth, 24)];
+	NSSecureTextField *password = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(0, 0, signInWidth, 24)];
+	name.placeholderString = name.accessibilityLabel = @"Name";
+	password.placeholderString = password.accessibilityLabel = @"Password";
+	name.contentType = NSTextContentTypeUsername;
+	password.contentType = NSTextContentTypePassword;
+	name.stringValue = challenge.proposedCredential.user ?: @"";
+	name.nextKeyView = password;
+	password.nextKeyView = name;
+	NSView *fields = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, signInWidth, 56)];
+	[fields addSubview:name];
+	[fields addSubview:password];
+
+	NSAlert *alert = [NSAlert new];
+	alert.messageText = place.isProxy ? [@"Proxy " stringByAppendingString:place.host] : place.host;
+	alert.informativeText = [words componentsJoinedByString:@" "];
+	alert.accessoryView = fields;
+	[alert addButtonWithTitle:@"Sign In"];
+	[alert addButtonWithTitle:@"Cancel"];
+	alert.window.initialFirstResponder = name.stringValue.length > 0 ? password : name;
+	[alert beginSheetModalForWindow:self.window
+	              completionHandler:^(NSModalResponse response) {
+		              done(response == NSAlertFirstButtonReturn
+			              ? [NSURLCredential credentialWithUser:name.stringValue
+			                                           password:password.stringValue
+			                                        persistence:NSURLCredentialPersistenceForSession]
+			              : nil);
+	              }];
+}
+
 - (void)webView:(TabView *)web didFinishNavigation:(WKNavigation *)navigation {
+	[self forgetPageCookies];
 	if (web.status < firstErrorStatus) {
 		return;
 	}

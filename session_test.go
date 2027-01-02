@@ -138,3 +138,19 @@ func TestABrokenSessionFileIsIgnored(t *testing.T) {
 		}
 	}
 }
+
+func TestLinksFromOtherApps(t *testing.T) {
+	d, pod := startDolphin(t, t.TempDir(), "")
+	d.handleOpenURL("https://a.com/")
+	d.handleOpenURL("https://b.com/")
+	d.handleURLChange(1, "https://a.com/")
+	d.handleURLChange(2, "https://b.com/")
+	d.handleOpenURL("file:///page.html")
+	d.handleOpenURL("dolphin:settings")
+	d.handleOpenURL("javascript:alert(1)")
+	want := []string{"1 dolphin:blank", "1 https://a.com/", "2 https://b.com/", "3 file:///page.html"}
+	pod.loaded[0] = strings.Replace(pod.loaded[0], d.pages, "dolphin:", 1)
+	if !slices.Equal(pod.loaded, want) || len(d.tabs) != 3 {
+		t.Errorf("loaded %q in %d tabs, want %q", pod.loaded, len(d.tabs), want)
+	}
+}

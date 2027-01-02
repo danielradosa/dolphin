@@ -51,6 +51,7 @@ func (o PodOptions) isBlank(url string) bool {
 type Whistles struct {
 	OnReady         func()
 	OnSubmitURL     func(input string)
+	OnOpenURL       func(address string)
 	OnURLChange     func(tab int, url string)
 	OnTitleChange   func(tab int, title string)
 	OnTabOpened     func(tab int, inBackground bool)

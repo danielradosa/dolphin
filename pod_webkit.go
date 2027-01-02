@@ -277,6 +277,11 @@ func podSubmitURL(input *C.char) {
 	}
 }
 
+//export podOpenURL
+func podOpenURL(url *C.char) {
+	activePod.whistles.OnOpenURL(C.GoString(url))
+}
+
 //export podURLChange
 func podURLChange(tab C.int, url *C.char) {
 	if f := activePod.whistles.OnURLChange; f != nil {

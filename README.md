@@ -21,6 +21,8 @@ Needs macOS 13 or later, on Apple silicon or Intel.
 1. Open `dolphin.dmg` and drag Dolphin into Applications.
 2. Open Dolphin. The app is not signed with an Apple developer account, so macOS stops it the first time. Go to **System Settings > Privacy & Security** and click **Open Anyway**.
 
+To open links from other apps in Dolphin, go to **System Settings > Desktop & Dock** and choose it as **Default web browser**.
+
 ### Windows
 
 Needs 64-bit Windows 10 or 11.

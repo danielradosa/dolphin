@@ -19,6 +19,7 @@ type Tab struct {
 	loading  bool
 	asleep   bool
 	visit    *visit
+	opening  string
 }
 
 const lastTabNumber = 9
@@ -116,6 +117,7 @@ func NewDolphin(startURL string) (*Dolphin, error) {
 	whistles := Whistles{
 		OnReady:       d.handleReady,
 		OnSubmitURL:   d.handleSubmitURL,
+		OnOpenURL:     d.handleOpenURL,
 		OnURLChange:   d.handleURLChange,
 		OnTitleChange: d.handleTitleChange,
 		OnTabOpened:   d.handleTabOpened,
@@ -186,7 +188,18 @@ func (d *Dolphin) handleSubmitURL(input string) {
 	d.load(Locate(trimmed, d.tide, d.buoys))
 }
 
+func (d *Dolphin) handleOpenURL(address string) {
+	if !isWeb(address) && !strings.HasPrefix(strings.ToLower(address), "file:") {
+		return
+	}
+	if tab := d.tabs[d.activeTab]; !isBlank(tab.url) || !isBlank(tab.opening) {
+		d.newTab()
+	}
+	d.load(address)
+}
+
 func (d *Dolphin) load(name string) {
+	d.tabs[d.activeTab].opening = name
 	d.pod.LoadURL(d.addressOf(name))
 }
 
