@@ -39,6 +39,7 @@ void podReload(void);
 void podFind(const char *text);
 void podFocusURLBar(const char *start);
 void podSetURLBar(const char *text);
+void podShowSuggestions(const char *lines);
 void podSetStatus(const char *mode, const char *side, int zoom);
 void podSetZoom(int tab, int percent);
 void podShowMessage(const char *text, bool isError);
@@ -265,6 +266,14 @@ func (p *webkitPod) ShowMessage(text string, isError bool) {
 	withCString(text, func(c *C.char) { C.podShowMessage(c, C.bool(isError)) })
 }
 
+func (p *webkitPod) ShowSuggestions(suggestions []Suggestion) {
+	lines := make([]string, len(suggestions))
+	for i, s := range suggestions {
+		lines[i] = s.Title + "\t" + s.Address
+	}
+	withCString(strings.Join(lines, "\n"), func(lines *C.char) { C.podShowSuggestions(lines) })
+}
+
 func (p *webkitPod) SetTitle(title string) {
 	withCString(title, func(c *C.char) { C.podSetTitle(c) })
 }
@@ -359,6 +368,11 @@ func podSubmitURL(input *C.char) {
 	if f := activePod.whistles.OnSubmitURL; f != nil {
 		f(C.GoString(input))
 	}
+}
+
+//export podTyping
+func podTyping(text *C.char) {
+	activePod.whistles.OnTyping(C.GoString(text))
 }
 
 //export podOpenURL

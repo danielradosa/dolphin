@@ -97,11 +97,14 @@ const (
 	emSetSel        = 0x00B1
 	allText         = ^uintptr(0)
 	enKillFocus     = 0x0200
+	enChange        = 0x0300
 
 	vkEscape  = 0x1B
 	vkNumpad1 = 0x61
 	vkNumpad9 = 0x69
 	vkTab     = 0x09
+	vkUp      = 0x26
+	vkDown    = 0x28
 	vkShift   = 0x10
 	vkMenu    = 0x12
 	keyRepeat = 1 << 30
@@ -223,6 +226,9 @@ type winPod struct {
 	zoom        int
 	address     string
 	editing     bool
+	settingText bool
+	suggestions []Suggestion
+	suggested   int
 
 	message        string
 	messageIsError bool
@@ -516,8 +522,13 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 	case wmCommand:
-		if activePod != nil && wParam&0xFFFF == idURLEdit && wParam>>16&0xFFFF == enKillFocus {
-			activePod.leftURLEdit()
+		if activePod != nil && wParam&0xFFFF == idURLEdit {
+			switch wParam >> 16 & 0xFFFF {
+			case enKillFocus:
+				activePod.leftURLEdit()
+			case enChange:
+				activePod.typed()
+			}
 		}
 		return 0
 	case wmDestroy:
@@ -1110,6 +1121,12 @@ func (p *winPod) click(x, y int32) {
 	}
 	p.clearMessage()
 	strip, _, line := p.areas()
+	for i, suggestion := range p.suggestions {
+		if p.suggestionArea(line, i).contains(x, y) {
+			p.submit(suggestion.Address)
+			return
+		}
+	}
 	if strip.contains(x, y) {
 		p.clickTabs(x, strip)
 		return
@@ -1198,7 +1215,9 @@ func (p *winPod) edit(text string, selectAll bool) {
 	p.message = ""
 	p.editing = true
 	if ptr, err := windows.UTF16PtrFromString(text); err == nil {
+		p.settingText = true
 		setWindowTextW.Call(p.urlEdit, uintptr(unsafe.Pointer(ptr)))
+		p.settingText = false
 	}
 	p.layout()
 	showWindow.Call(p.urlEdit, swShow)
@@ -1217,6 +1236,7 @@ func (p *winPod) stopEditing() {
 		return
 	}
 	p.editing = false
+	p.ShowSuggestions(nil)
 	showWindow.Call(p.urlEdit, swHide)
 	p.repaintLine()
 }
@@ -1225,6 +1245,51 @@ func (p *winPod) leftURLEdit() {
 	if foreground, _, _ := getForegroundWindow.Call(); foreground == p.hwnd {
 		p.stopEditing()
 	}
+}
+
+func (p *winPod) typed() {
+	if p.editing && !p.settingText && p.ready {
+		p.whistles.OnTyping(p.readURLBar())
+	}
+}
+
+func (p *winPod) ShowSuggestions(suggestions []Suggestion) {
+	if !p.editing {
+		suggestions = nil
+	}
+	resized := len(suggestions) != len(p.suggestions)
+	p.suggestions, p.suggested = suggestions, -1
+	if resized {
+		p.layout()
+	}
+	p.repaint()
+}
+
+func (p *winPod) pickSuggestion(step int) bool {
+	count := len(p.suggestions)
+	if count == 0 {
+		return false
+	}
+	p.suggested = (p.suggested+1+step+count+1)%(count+1) - 1
+	p.repaint()
+	return true
+}
+
+func (p *winPod) pickWith(key uintptr) bool {
+	switch {
+	case key == vkUp, key == vkTab && !keyDown(vkShift):
+		return p.pickSuggestion(1)
+	case key == vkDown, key == vkTab:
+		return p.pickSuggestion(-1)
+	}
+	return false
+}
+
+func (p *winPod) submit(text string) {
+	p.address = text
+	p.stopEditing()
+	p.whistles.OnSubmitURL(text)
+	p.takeFocus()
 }
 
 func (p *winPod) takeFocus() {
@@ -1298,12 +1363,14 @@ func (p *winPod) Run() {
 		}
 		if msg.hwnd == p.urlEdit && msg.message == wmKeyDown {
 			if msg.wParam == vkReturn {
-				p.address = p.readURLBar()
-				p.stopEditing()
-				if p.whistles.OnSubmitURL != nil {
-					p.whistles.OnSubmitURL(p.address)
+				if p.suggested >= 0 && p.suggested < len(p.suggestions) {
+					p.submit(p.suggestions[p.suggested].Address)
+				} else {
+					p.submit(p.readURLBar())
 				}
-				p.takeFocus()
+				continue
+			}
+			if !keyDown(vkControl) && p.pickWith(msg.wParam) {
 				continue
 			}
 			if msg.wParam == vkEscape {

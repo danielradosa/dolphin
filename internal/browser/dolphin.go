@@ -32,6 +32,7 @@ type Dolphin struct {
 	lastDownload    int
 
 	failedAddress string
+	places        []place
 
 	configSeen, buoysSeen config.Stamp
 }
@@ -70,6 +71,7 @@ func New(startURL string) (*Dolphin, error) {
 	whistles := engine.Whistles{
 		OnReady:       d.handleReady,
 		OnSubmitURL:   d.handleSubmitURL,
+		OnTyping:      d.handleTyping,
 		OnOpenURL:     d.handleOpenURL,
 		OnURLChange:   d.handleURLChange,
 		OnTitleChange: d.handleTitleChange,
@@ -207,7 +209,7 @@ func (d *Dolphin) saveBookmark(name string) {
 		d.pod.ShowMessage(err.Error(), true)
 		return
 	}
-	d.buoys[name] = url
+	d.buoys[name], d.places = url, nil
 	d.buoysSeen = config.StampOf(d.cove.BookmarksFile())
 	d.showURL()
 	d.pod.ShowMessage("Bookmarked as "+name, false)

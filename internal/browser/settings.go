@@ -51,6 +51,8 @@ func settingsOf(t config.Tide) []setting {
 			Value: t.DefaultSearch, Empty: "https://duckduckgo.com/?q="},
 		{Name: "search", Label: "Search one site", Hint: "A short name and an address on each line, then type \"w dolphins\"",
 			Value: strings.Join(searches, "\n"), Empty: "w https://en.wikipedia.org/w/index.php?search=", Lines: true},
+		{Name: "suggestions", Label: "Suggestions while typing", Hint: "From your bookmarks and the pages you visited. They stay on this computer",
+			Value: answer[t.Suggestions], Options: yesNo},
 		{Name: "adblock", Label: "Block ads", Hint: "And trackers, also in YouTube videos", Value: answer[t.Adblock], Options: yesNo},
 		{Name: "update_filters", Label: "Update the block list by itself", Hint: "Once a week. Otherwise only when you type :filters in the address bar",
 			Value: answer[t.UpdateFilters], Options: yesNo},
@@ -109,7 +111,7 @@ func (d *Dolphin) handleFocus() {
 	if seen := config.StampOf(d.cove.BookmarksFile()); seen != d.buoysSeen {
 		d.buoysSeen = seen
 		if buoys, err := config.LoadBuoys(d.cove.BookmarksFile()); err == nil {
-			d.buoys = buoys
+			d.buoys, d.places = buoys, nil
 		}
 	}
 }
@@ -131,7 +133,7 @@ func (d *Dolphin) loadConfig(news string) {
 }
 
 func (d *Dolphin) useTide(tide config.Tide) {
-	d.tide, d.skimmer.Tide = tide, tide
+	d.tide, d.skimmer.Tide, d.places = tide, tide, nil
 	d.pod.Apply(d.options())
 	d.zoomTabs()
 	d.showTabs()

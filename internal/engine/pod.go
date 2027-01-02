@@ -11,6 +11,8 @@ type TabLabel struct {
 	Title string
 }
 
+type Suggestion struct{ Title, Address string }
+
 type Pod interface {
 	NewTab() int
 	SwitchTab(tab int)
@@ -30,6 +32,7 @@ type Pod interface {
 	OpenFile(path string)
 	ShowFile(path string)
 	SetURLBar(text string)
+	ShowSuggestions(suggestions []Suggestion)
 	SetStatus(mode, side string, zoom int)
 	SetZoom(tab, percent int)
 	ShowMessage(text string, isError bool)
@@ -63,6 +66,7 @@ func (o PodOptions) isBlank(url string) bool {
 type Whistles struct {
 	OnReady         func()
 	OnSubmitURL     func(input string)
+	OnTyping        func(text string)
 	OnOpenURL       func(address string)
 	OnURLChange     func(tab int, url string)
 	OnTitleChange   func(tab int, title string)

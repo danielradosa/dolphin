@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	valueSettings = []string{"homepage", "default_search", "save_history", "https_only", "adblock", "update_filters", "cookies", "letter_keys", "restore_tabs", "theme", "font", "font_size"}
+	valueSettings = []string{"homepage", "default_search", "save_history", "https_only", "adblock", "update_filters", "cookies", "letter_keys", "restore_tabs", "suggestions", "theme", "font", "font_size"}
 	lineSettings  = []string{"search", "allow_ads", "allow_http", "blocklist", "bind", "zoom", "shortcut", "color"}
 	needsAddress  = []string{"default_search", "search", "blocklist"}
 )

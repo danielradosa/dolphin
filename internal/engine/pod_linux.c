@@ -65,7 +65,9 @@ typedef void (*FiltersDone)(gboolean ok);
 
 static struct {
 	GMainLoop *loop;
-	GtkWidget *window, *strip, *plus, *pages, *line, *modeLabel, *sideLabel, *zoomPercent, *address, *entry, *message;
+	GtkWidget *window, *strip, *plus, *pages, *line, *modeLabel, *sideLabel, *zoomPercent, *address, *entry, *message, *suggestions;
+	GPtrArray *rows;
+	int picked;
 	GtkCssProvider *css;
 	WebKitNetworkSession *session;
 	WebKitSettings *settings;
@@ -154,13 +156,17 @@ static void useColors(void) {
 		".dolphin-side { min-width: %11$dpx; padding-right: 10px; color: %4$s; }"
 		".dolphin-line button { min-width: %12$dpx; }"
 		".dolphin-line button.percent { min-width: %13$dpx; font-feature-settings: \"tnum\"; }"
+		".dolphin-suggestions button { padding: 0 10px; min-height: %9$dpx; }"
+		".dolphin-suggestions.indented button { padding-left: %14$dpx; }"
+		".dolphin-suggestions button.picked { background: %2$s; color: %3$s; }"
+		".dolphin-suggestions .name { font-size: %8$dpx; color: %3$s; }"
 		".dolphin-address.editing { background: %2$s; }"
 		".dolphin-address entry { background: none; border: none; box-shadow: none; outline: none; border-radius: 0;"
 		" min-height: 0; padding: 0 6px; font-size: %8$dpx; color: %3$s; }"
 		".dolphin-message { padding: 0 6px; font-size: %8$dpx; color: %3$s; }"
 		".dolphin-message.error { color: %5$s; }"
 		".dolphin-address.alone entry, .dolphin-address.alone .dolphin-message { padding-left: 10px; }",
-		bar, page, ink, quiet, error, font, look.size, scaled(13), scaled(26), scaled(54), scaled(66), scaled(24), scaled(42));
+		bar, page, ink, quiet, error, font, look.size, scaled(13), scaled(26), scaled(54), scaled(66), scaled(24), scaled(42), scaled(54) + 16);
 	g_free(font);
 	gtk_css_provider_load_from_string(pod.css, css);
 	g_free(css);
@@ -231,7 +237,18 @@ static void setClass(GtkWidget *widget, const char *name, gboolean on) {
 	}
 }
 
+static void clearSuggestions(void) {
+	while (pod.rows->len > 0) {
+		gtk_box_remove(GTK_BOX(pod.suggestions), g_ptr_array_steal_index(pod.rows, pod.rows->len - 1));
+	}
+	pod.picked = -1;
+	gtk_widget_set_visible(pod.suggestions, FALSE);
+}
+
 static void updateLine(void) {
+	if (!pod.editing) {
+		clearSuggestions();
+	}
 	gboolean showsMessage = !pod.editing && *gtk_label_get_text(GTK_LABEL(pod.message));
 	gtk_stack_set_visible_child(GTK_STACK(pod.address), showsMessage ? pod.message : pod.entry);
 	setClass(pod.address, "editing", pod.editing);
@@ -306,20 +323,61 @@ static void addressLeft(GtkEventControllerFocus *focus, gpointer data) {
 static void addressChanged(GtkEditable *entry, gpointer data) {
 	if (!pod.settingText) {
 		pod.typing = TRUE;
+		podTyping(chars(gtk_editable_get_text(entry)));
 	}
 }
 
-static void addressSubmitted(GtkEntry *entry, gpointer data) {
+static const char *addressOf(GtkWidget *row) {
+	return g_object_get_data(G_OBJECT(row), "address");
+}
+
+static void submitText(const char *text) {
 	if (!pod.ready) {
 		return;
 	}
-	char *input = g_strdup(gtk_editable_get_text(GTK_EDITABLE(entry)));
+	char *input = g_strdup(text);
 	pod.typing = FALSE;
 	pod.submitting = TRUE;
 	podSubmitURL(input);
 	focusPage();
 	pod.submitting = FALSE;
 	g_free(input);
+}
+
+static void addressSubmitted(GtkEntry *entry, gpointer data) {
+	gboolean hasPick = pod.picked >= 0 && pod.picked < (int)pod.rows->len;
+	submitText(hasPick ? addressOf(g_ptr_array_index(pod.rows, pod.picked)) : gtk_editable_get_text(GTK_EDITABLE(entry)));
+}
+
+static void suggestionClicked(GtkButton *row, gpointer data) {
+	submitText(addressOf(GTK_WIDGET(row)));
+}
+
+static gboolean pickSuggestion(int step) {
+	int count = (int)pod.rows->len;
+	if (count == 0) {
+		return FALSE;
+	}
+	pod.picked = (pod.picked + 1 + step + count + 1) % (count + 1) - 1;
+	for (int i = 0; i < count; i++) {
+		setClass(g_ptr_array_index(pod.rows, i), "picked", i == pod.picked);
+	}
+	return TRUE;
+}
+
+static gboolean pickWith(guint key) {
+	switch (key) {
+		case GDK_KEY_Up:
+		case GDK_KEY_KP_Up:
+		case GDK_KEY_Tab:
+			return pickSuggestion(1);
+		case GDK_KEY_Down:
+		case GDK_KEY_KP_Down:
+		case GDK_KEY_ISO_Left_Tab:
+			return pickSuggestion(-1);
+		default:
+			return FALSE;
+	}
 }
 
 static int digitOf(guint keycode) {
@@ -377,6 +435,9 @@ static gboolean keyPressed(GtkEventControllerKey *keys, guint key, guint keycode
 	const char *action = actionFor(key, keycode, held);
 	if (action) {
 		runAction(action);
+		return TRUE;
+	}
+	if (pod.editing && !(held & (GDK_CONTROL_MASK | GDK_ALT_MASK)) && pickWith(key)) {
 		return TRUE;
 	}
 	if (key == GDK_KEY_Escape && pod.editing) {
@@ -576,9 +637,20 @@ static void buildWindow(void) {
 	gtk_widget_add_css_class(pod.pages, "dolphin-pages");
 	buildLine();
 
+	pod.rows = g_ptr_array_new();
+	pod.picked = -1;
+	pod.suggestions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_widget_add_css_class(pod.suggestions, "dolphin-bar");
+	gtk_widget_add_css_class(pod.suggestions, "dolphin-suggestions");
+	gtk_widget_set_valign(pod.suggestions, GTK_ALIGN_END);
+	gtk_widget_set_visible(pod.suggestions, FALSE);
+	GtkWidget *overlay = gtk_overlay_new();
+	gtk_overlay_set_child(GTK_OVERLAY(overlay), pod.pages);
+	gtk_overlay_add_overlay(GTK_OVERLAY(overlay), pod.suggestions);
+
 	GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_box_append(GTK_BOX(content), pod.strip);
-	gtk_box_append(GTK_BOX(content), pod.pages);
+	gtk_box_append(GTK_BOX(content), overlay);
 	gtk_box_append(GTK_BOX(content), pod.line);
 	gtk_window_set_child(GTK_WINDOW(pod.window), content);
 }
@@ -1636,6 +1708,42 @@ void podSetURLBar(const char *address) {
 		clearMessage();
 		setAddress(address);
 	}
+}
+
+static GtkWidget *suggestionLabel(const char *words) {
+	GtkWidget *label = gtk_label_new(words);
+	gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+	gtk_label_set_xalign(GTK_LABEL(label), 0);
+	return label;
+}
+
+void podShowSuggestions(const char *text) {
+	clearSuggestions();
+	if (!pod.editing || !*text) {
+		return;
+	}
+	char **lines = g_strsplit(text, "\n", -1);
+	for (char **line = lines; *line; line++) {
+		char **parts = g_strsplit(*line, "\t", 2);
+		GtkWidget *words = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+		GtkWidget *name = suggestionLabel(*parts[0] ? parts[0] : parts[1]);
+		gtk_widget_add_css_class(name, "name");
+		gtk_box_append(GTK_BOX(words), name);
+		if (*parts[0]) {
+			gtk_box_append(GTK_BOX(words), suggestionLabel(parts[1]));
+		}
+		GtkWidget *row = gtk_button_new();
+		gtk_button_set_child(GTK_BUTTON(row), words);
+		gtk_widget_set_focusable(row, FALSE);
+		g_object_set_data_full(G_OBJECT(row), "address", g_strdup(parts[1]), g_free);
+		g_signal_connect(row, "clicked", G_CALLBACK(suggestionClicked), NULL);
+		gtk_box_prepend(GTK_BOX(pod.suggestions), row);
+		g_ptr_array_add(pod.rows, row);
+		g_strfreev(parts);
+	}
+	g_strfreev(lines);
+	setClass(pod.suggestions, "indented", *pod.mode != 0);
+	gtk_widget_set_visible(pod.suggestions, TRUE);
 }
 
 void podSetTitle(const char *title) {

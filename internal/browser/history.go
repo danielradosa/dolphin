@@ -154,7 +154,7 @@ func (d *Dolphin) saveVisit(tab *Tab) {
 	if v == nil {
 		return
 	}
-	tab.visit = nil
+	tab.visit, d.places = nil, nil
 	if err := addLine(d.cove.HistoryFile(), v.Time.Format(logTimeFormat), v.Address, v.Title); err != nil {
 		fmt.Fprintln(os.Stderr, "dolphin: history error:", err)
 	}
@@ -170,6 +170,7 @@ func (d *Dolphin) forgetVisits() {
 	for _, tab := range d.tabs {
 		tab.visit = nil
 	}
+	d.places = nil
 	removeFile(d.cove.HistoryFile())
 }
 

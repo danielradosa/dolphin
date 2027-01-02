@@ -22,6 +22,7 @@ type Tide struct {
 	LetterKeys    bool
 	RestoreTabs   bool
 	UpdateFilters bool
+	Suggestions   bool
 	AllowHTTP     map[string]bool
 	Blocklists    []string
 	AllowAds      map[string]struct{}
@@ -40,6 +41,7 @@ func DefaultTide() Tide {
 		Cookies:       "persistent",
 		HTTPSOnly:     true,
 		Adblock:       true,
+		Suggestions:   true,
 		AllowHTTP:     make(map[string]bool),
 		AllowAds:      make(map[string]struct{}),
 		Binds:         DefaultBinds(),
@@ -117,6 +119,8 @@ func readTide(from io.Reader) (Tide, []string, error) {
 			t.Adblock = parseBool(val, t.Adblock)
 		case "update_filters":
 			t.UpdateFilters = parseBool(val, t.UpdateFilters)
+		case "suggestions":
+			t.Suggestions = parseBool(val, t.Suggestions)
 		case "restore_tabs":
 			t.RestoreTabs = parseBool(val, t.RestoreTabs)
 		case "letter_keys":

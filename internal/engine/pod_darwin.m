@@ -154,6 +154,34 @@ static NSFont *fontOf(CGFloat size, NSFontWeight weight) {
 @implementation TabItem
 @end
 
+@interface SuggestionRow : FillView
+@property(copy) NSArray<NSString *> *parts;
+@property(strong) NSTextField *words;
+@property(copy) NSString *address;
+@property(copy) void (^onPick)(NSString *address);
+@end
+
+@implementation SuggestionRow
+
+- (void)mouseDown:(NSEvent *)event {
+	self.onPick(self.address);
+}
+
+- (BOOL)isAccessibilityElement {
+	return YES;
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+	return NSAccessibilityButtonRole;
+}
+
+- (BOOL)accessibilityPerformPress {
+	self.onPick(self.address);
+	return YES;
+}
+
+@end
+
 @interface AddressField : NSTextField
 @property(copy) void (^onFocus)(void);
 @property(copy) void (^onBlur)(void);
@@ -189,6 +217,8 @@ static NSFont *fontOf(CGFloat size, NSFontWeight weight) {
 @property(strong) FillView *line;
 @property(strong) FillView *addressBox;
 @property(strong) AddressField *urlBar;
+@property(strong) NSMutableArray<SuggestionRow *> *suggestions;
+@property int picked;
 @property(strong) NSTextField *message;
 @property(strong) NSTextField *modeLabel;
 @property(strong) NSTextField *sideLabel;
@@ -563,6 +593,7 @@ static void wipeSavedCookies(void) {
 	[self.tabStrip removeFromSuperview];
 	[self buildLine];
 	[self buildTabStrip];
+	[self showSuggestions:@[]];
 	for (TabView *web in self.tabs.allValues) {
 		web.frame = [self pageFrame];
 	}
@@ -728,7 +759,82 @@ static void wipeSavedCookies(void) {
 	}
 }
 
+- (void)showSuggestions:(NSArray<NSString *> *)lines {
+	for (SuggestionRow *row in self.suggestions) {
+		[row removeFromSuperview];
+	}
+	self.suggestions = [NSMutableArray new];
+	self.picked = -1;
+	if (!self.editing) {
+		return;
+	}
+	NSView *content = self.window.contentView;
+	CGFloat left = NSMinX(self.addressBox.frame) + NSMinX(self.urlBar.frame), width = content.bounds.size.width;
+	for (NSString *line in lines) {
+		NSArray<NSString *> *parts = [line componentsSeparatedByString:@"\t"];
+		CGFloat bottom = lineHeight * (self.suggestions.count + 1);
+		SuggestionRow *row = [[SuggestionRow alloc] initWithFrame:NSMakeRect(0, bottom, width, lineHeight)];
+		row.fill = barColor();
+		row.autoresizingMask = NSViewWidthSizable;
+		row.address = parts.lastObject;
+		row.accessibilityLabel = [parts componentsJoinedByString:@", "];
+		row.onPick = ^(NSString *address) { [pod submitText:address]; };
+
+		NSTextField *words = [self labelWithFont:fontOf(13, NSFontWeightRegular)
+		                                   color:inkColor()
+		                                   frame:NSMakeRect(left, scaled(4), width - 2 * left, scaled(17))];
+		words.attributedStringValue = [self wordsFor:parts picked:NO];
+		row.parts = parts;
+		row.words = words;
+		words.autoresizingMask = NSViewWidthSizable;
+		[row addSubview:words];
+		[content addSubview:row];
+		[self.suggestions addObject:row];
+	}
+}
+
+- (NSAttributedString *)wordsFor:(NSArray<NSString *> *)parts picked:(BOOL)picked {
+	NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+	style.lineBreakMode = NSLineBreakByTruncatingTail;
+	NSDictionary *strong = @{
+		NSFontAttributeName : fontOf(13, NSFontWeightRegular), NSForegroundColorAttributeName : inkColor(),
+		NSParagraphStyleAttributeName : style
+	};
+	NSDictionary *quiet = @{
+		NSFontAttributeName : fontOf(12, NSFontWeightRegular), NSForegroundColorAttributeName : picked ? inkColor() : quietColor(),
+		NSParagraphStyleAttributeName : style
+	};
+	if (parts.firstObject.length == 0) {
+		return [[NSAttributedString alloc] initWithString:parts.lastObject attributes:strong];
+	}
+	NSMutableAttributedString *words = [[NSMutableAttributedString alloc] initWithString:parts.firstObject attributes:strong];
+	[words appendAttributedString:[[NSAttributedString alloc] initWithString:[@"   " stringByAppendingString:parts.lastObject]
+	                                                              attributes:quiet]];
+	return words;
+}
+
+- (BOOL)pick:(int)step {
+	int count = (int)self.suggestions.count;
+	if (count == 0) {
+		return NO;
+	}
+	self.picked = (self.picked + 1 + step + count + 1) % (count + 1) - 1;
+	for (int i = 0; i < count; i++) {
+		SuggestionRow *row = self.suggestions[i];
+		row.fill = i == self.picked ? pageColor() : barColor();
+		row.words.attributedStringValue = [self wordsFor:row.parts picked:i == self.picked];
+	}
+	if (self.picked >= 0) {
+		NSAccessibilityPostNotificationWithUserInfo(self.window, NSAccessibilityAnnouncementRequestedNotification,
+			@{NSAccessibilityAnnouncementKey : self.suggestions[self.picked].accessibilityLabel});
+	}
+	return YES;
+}
+
 - (void)updateLine {
+	if (!self.editing && self.suggestions.count > 0) {
+		[self showSuggestions:@[]];
+	}
 	BOOL showsMessage = self.message.stringValue.length > 0 && !self.editing;
 	self.message.hidden = !showsMessage;
 	self.urlBar.hidden = showsMessage;
@@ -1150,12 +1256,17 @@ static void wipeSavedCookies(void) {
 }
 
 - (void)submit {
+	BOOL hasPick = self.picked >= 0 && self.picked < (int)self.suggestions.count;
+	[self submitText:hasPick ? self.suggestions[self.picked].address : self.urlBar.stringValue];
+}
+
+- (void)submitText:(NSString *)input {
 	if (!self.ready) {
 		return;
 	}
 	self.typing = NO;
 	self.submitting = YES;
-	podSubmitURL(chars(self.urlBar.stringValue));
+	podSubmitURL(chars(input));
 	[self focusPage];
 	self.submitting = NO;
 }
@@ -1208,6 +1319,12 @@ static void wipeSavedCookies(void) {
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)editor doCommandBySelector:(SEL)command {
+	if (command == @selector(moveUp:) || command == @selector(insertTab:)) {
+		return [self pick:1];
+	}
+	if (command == @selector(moveDown:) || command == @selector(insertBacktab:)) {
+		return [self pick:-1];
+	}
 	if (command != @selector(cancelOperation:)) {
 		return NO;
 	}
@@ -1222,6 +1339,7 @@ static void wipeSavedCookies(void) {
 	if (lines.count > 1) {
 		editor.string = [lines componentsJoinedByString:@" "];
 	}
+	podTyping(chars(editor.string));
 }
 
 - (void)controlTextDidEndEditing:(NSNotification *)note {
@@ -1814,6 +1932,10 @@ void podSetURLBar(const char *s) {
 		[pod clearMessage];
 		pod.urlBar.stringValue = address;
 	}
+}
+
+void podShowSuggestions(const char *lines) {
+	[pod showSuggestions:*lines ? [text(lines) componentsSeparatedByString:@"\n"] : @[]];
 }
 
 void podSetTitle(const char *s) {

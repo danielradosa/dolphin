@@ -120,6 +120,8 @@ They work when you are not typing in a text field. Press `Esc` to leave a text f
 | `dolphin:downloads` | Opens your downloads |
 | `dolphin:blank` | Opens the start page with your bookmarks |
 
+While you type, Dolphin suggests your bookmarks, the pages you visited and its own pages. The best match is right above the address bar. Pick one with the up and down arrows or `Tab` and press Enter, or click it. Enter without picking one opens what you typed. Visited pages are only suggested when Dolphin keeps them (see [History](#history)). The suggestions never leave your computer, and you can turn them off in `dolphin:settings`.
+
 ## Zoom
 
 `−` and `+` at the bottom right make a page smaller or larger, and a click on the percentage goes back to 100%. Dolphin remembers the zoom for each site in your config file.
@@ -168,6 +170,10 @@ homepage =
 # Open the tabs from last time instead of the start page: yes or no.
 # Default: no
 restore_tabs = no
+
+# Suggest bookmarks and visited pages while you type in the address bar: yes or no.
+# Default: yes
+suggestions = yes
 
 # Where to search. Your words are added at the end.
 # Default: none, so searching is off until you set it

@@ -20,6 +20,7 @@ var (
 	setBkMode        = gdi32.NewProc("SetBkMode")
 	setBkColor       = gdi32.NewProc("SetBkColor")
 	setTextColor     = gdi32.NewProc("SetTextColor")
+	getTextExtent    = gdi32.NewProc("GetTextExtentPoint32W")
 
 	beginPaint     = user32.NewProc("BeginPaint")
 	endPaint       = user32.NewProc("EndPaint")
@@ -156,7 +157,8 @@ func (p *winPod) areas() (strip, page, line winRect) {
 	}
 	lineTop := max(stripBottom, client.bottom-p.dpiScale(lineHeight))
 	strip = winRect{0, 0, client.right, stripBottom}
-	page = winRect{0, stripBottom, client.right, lineTop}
+	listTop := max(stripBottom, lineTop-int32(len(p.suggestions))*p.dpiScale(lineHeight))
+	page = winRect{0, stripBottom, client.right, listTop}
 	line = winRect{0, lineTop, client.right, client.bottom}
 	return strip, page, line
 }
@@ -203,6 +205,7 @@ func (p *winPod) paint() {
 	if p.stripShown {
 		p.paintTabs(dc, strip)
 	}
+	p.paintSuggestions(dc, line)
 	p.paintLine(dc, line)
 
 	endPaint.Call(p.hwnd, uintptr(unsafe.Pointer(&ps)))
@@ -228,6 +231,47 @@ func (p *winPod) paintTabs(dc uintptr, strip winRect) {
 	end := int32(len(p.labels)) * width
 	plus := winRect{end, 0, end + p.dpiScale(plusWidth), strip.bottom}
 	drawText(dc, p.addressFont, p.colors.quiet, "+", plus, textCenter)
+}
+
+func (p *winPod) suggestionArea(line winRect, i int) winRect {
+	height := p.dpiScale(lineHeight)
+	bottom := line.top - int32(i)*height
+	return winRect{0, bottom - height, line.right, bottom}
+}
+
+func (p *winPod) paintSuggestions(dc uintptr, line winRect) {
+	_, address, _ := p.lineParts(line)
+	for i, suggestion := range p.suggestions {
+		area := p.suggestionArea(line, i)
+		background, quiet := p.colors.bar, p.colors.quiet
+		if i == p.suggested {
+			background, quiet = p.colors.page, p.colors.ink
+		}
+		fill(dc, area, background)
+		area.left = address.left + p.addressInset()
+		area.right -= p.dpiScale(edgeGap)
+		name := suggestion.Title
+		if name == "" {
+			name = suggestion.Address
+		}
+		drawText(dc, p.addressFont, p.colors.ink, name, area, textEllipsis)
+		if suggestion.Title != "" {
+			area.left += textWidth(dc, p.addressFont, name) + p.dpiScale(edgeGap)
+			drawText(dc, p.smallFont, quiet, suggestion.Address, area, textEllipsis)
+		}
+	}
+}
+
+func textWidth(dc, font uintptr, words string) int32 {
+	units, err := windows.UTF16FromString(words)
+	if err != nil {
+		return 0
+	}
+	var size winPoint
+	previous, _, _ := selectObject.Call(dc, font)
+	getTextExtent.Call(dc, uintptr(unsafe.Pointer(&units[0])), uintptr(len(units)-1), uintptr(unsafe.Pointer(&size)))
+	selectObject.Call(dc, previous)
+	return size.x
 }
 
 func (p *winPod) addressInset() int32 {

@@ -22,7 +22,7 @@ var (
 	vkKeyScanW = user32.NewProc("VkKeyScanW")
 
 	namedKeys = map[string]uintptr{
-		"tab": vkTab, "enter": vkReturn, "space": 0x20, "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28,
+		"tab": vkTab, "enter": vkReturn, "space": 0x20, "left": 0x25, "up": vkUp, "right": 0x27, "down": vkDown,
 		"end": 0x23, "home": 0x24, "pageup": 0x21, "pagedown": 0x22,
 	}
 	doneByEdge = map[keyPress]string{

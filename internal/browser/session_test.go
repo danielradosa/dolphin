@@ -27,6 +27,8 @@ type fakePod struct {
 	applied []engine.PodOptions
 	blocks  []string
 
+	suggestions []engine.Suggestion
+
 	zooms     []string
 	shownZoom int
 }
@@ -50,11 +52,12 @@ func (p *fakePod) SetBlockList(list blocker.BlockList, done func(bool)) {
 	p.blocks = append(p.blocks, list.ID)
 	done(true)
 }
-func (p *fakePod) Reload()                             { p.reloads++ }
-func (p *fakePod) StopDownload(id int)                 { p.stopped = append(p.stopped, id) }
-func (p *fakePod) DownloadProgress(int) (int64, int64) { return 12_000_000, 80_000_000 }
-func (p *fakePod) OpenFile(path string)                { p.opened = append(p.opened, path) }
-func (p *fakePod) SetTitle(string)                     {}
+func (p *fakePod) ShowSuggestions(list []engine.Suggestion) { p.suggestions = list }
+func (p *fakePod) Reload()                                  { p.reloads++ }
+func (p *fakePod) StopDownload(id int)                      { p.stopped = append(p.stopped, id) }
+func (p *fakePod) DownloadProgress(int) (int64, int64)      { return 12_000_000, 80_000_000 }
+func (p *fakePod) OpenFile(path string)                     { p.opened = append(p.opened, path) }
+func (p *fakePod) SetTitle(string)                          {}
 func (p *fakePod) UpdateTabs(l []engine.TabLabel, _ int) {
 	p.labels = nil
 	for _, label := range l {
