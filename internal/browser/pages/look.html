@@ -2,22 +2,13 @@
 <meta name="referrer" content="no-referrer">
 <style>
   :root {
-    {{with look}}
-    color-scheme: {{.Scheme}};
-    --font: {{.Font}};
-    --small: {{.Small}};
-    --big: {{.Big}};
-    --page: light-dark({{.Colors.page.Light}}, {{.Colors.page.Dark}});
-    --ink: light-dark({{.Colors.text.Light}}, {{.Colors.text.Dark}});
-    --quiet: light-dark({{.Colors.quiet.Light}}, {{.Colors.quiet.Dark}});
-    --error: light-dark({{.Colors.error.Light}}, {{.Colors.error.Dark}});
-    {{end}}
-    --line: light-dark(color-mix(in srgb, var(--ink) 11%, var(--page)), color-mix(in srgb, var(--ink) 9%, var(--page)));
-    --edge: light-dark(color-mix(in srgb, var(--ink) 51%, var(--page)), color-mix(in srgb, var(--ink) 40%, var(--page)));
-    --lit: color-mix(in srgb, var(--ink) 5%, var(--page));
+    {{look}}
+    --line: light-dark(color-mix(in srgb, var(--text) 11%, var(--page)), color-mix(in srgb, var(--text) 9%, var(--page)));
+    --edge: light-dark(color-mix(in srgb, var(--text) 51%, var(--page)), color-mix(in srgb, var(--text) 40%, var(--page)));
+    --lit: color-mix(in srgb, var(--text) 5%, var(--page));
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--page); color: var(--ink); font: var(--big)/1.5 var(--font); }
+  body { margin: 0; background: var(--page); color: var(--text); font: var(--big)/1.5 var(--font); }
   main { max-width: 760px; margin: 0 auto; padding: 16px 0 40px; }
   a { color: inherit; }
   a.row { text-decoration: none; }
@@ -30,21 +21,21 @@
   summary { cursor: pointer; list-style: none; }
   summary::-webkit-details-marker { display: none; }
   output { font-size: var(--small); color: var(--quiet); }
-  .field, .options { border: 1px solid var(--edge); border-radius: 4px; background: var(--page); color: var(--ink); }
+  .field, .options { border: 1px solid var(--edge); border-radius: 4px; background: var(--page); color: var(--text); }
   .field { font: var(--small)/1.5 var(--font); padding: 4px 9px; }
   input.field { flex: 0 1 320px; min-width: 0; }
   textarea.field { display: block; width: calc(100% - 36px); margin: 0 18px 14px; resize: vertical; font-family: ui-monospace, Consolas, monospace; }
   .field::placeholder { color: var(--quiet); }
   .options { display: flex; overflow: hidden; font-size: var(--small); }
   .options label { position: relative; padding: 4px 11px; color: var(--quiet); }
-  .options label:has(:checked) { background: var(--ink); color: var(--page); }
+  .options label:has(:checked) { background: var(--text); color: var(--page); }
   .options input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-  a:focus-visible, .field:focus-visible, summary:focus-visible, .options:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 1px; }
+  a:focus-visible, .field:focus-visible, summary:focus-visible, .options:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 1px; }
   p { max-width: 640px; margin: 16px 18px; font-size: var(--small); color: var(--quiet); overflow-wrap: anywhere; }
   h1 { max-width: 640px; margin: 0 18px; font-size: var(--big); font-weight: 500; color: var(--error); }
   h2 { margin: 24px 18px 6px; font-size: var(--small); font-weight: 500; color: var(--quiet); }
   .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .links { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: var(--small); }
   main > details:not(.row) > summary { margin: 0 18px; font-size: var(--small); color: var(--quiet); text-decoration: underline; }
-  h1 + p { margin-top: 4px; font-size: var(--big); color: var(--ink); }
+  h1 + p { margin-top: 4px; font-size: var(--big); color: var(--text); }
 </style>{{end}}

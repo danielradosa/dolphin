@@ -73,7 +73,8 @@ static struct {
 	GPtrArray *tabItems;
 	Tab *active, *fullscreen;
 	int lastTab;
-	char *mode, *keyScript, *pageScript;
+	char *mode, *keyScript, *pageScript, *dataDir;
+	gboolean systemDark;
 	WebKitUserContentFilterStore *filterStore;
 	char *filterID;
 	GPtrArray *filters, *newFilters;
@@ -187,7 +188,7 @@ static void systemSettingChanged(GDBusConnection *bus, const char *sender, const
 	const char *group, *key;
 	GVariant *value;
 	g_variant_get(parameters, "(&s&sv)", &group, &key, &value);
-	if (g_str_equal(key, "color-scheme")) {
+	if (g_str_equal(key, "color-scheme") && g_str_equal(look.theme, "system")) {
 		useSystemScheme(value);
 	}
 	g_variant_unref(value);
@@ -198,8 +199,11 @@ static void followSystemScheme(void) {
 	if (!bus) {
 		return;
 	}
-	g_dbus_connection_signal_subscribe(bus, PORTAL_NAME, PORTAL_SETTINGS, "SettingChanged", PORTAL_PATH, PORTAL_LOOK,
-	                                   G_DBUS_SIGNAL_FLAGS_NONE, systemSettingChanged, NULL, NULL);
+	static guint subscription;
+	if (!subscription) {
+		subscription = g_dbus_connection_signal_subscribe(bus, PORTAL_NAME, PORTAL_SETTINGS, "SettingChanged", PORTAL_PATH,
+		                                                  PORTAL_LOOK, G_DBUS_SIGNAL_FLAGS_NONE, systemSettingChanged, NULL, NULL);
+	}
 	GVariant *reply = g_dbus_connection_call_sync(bus, PORTAL_NAME, PORTAL_PATH, PORTAL_SETTINGS, "Read",
 	                                              g_variant_new("(ss)", PORTAL_LOOK, "color-scheme"),
 	                                              G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, portalTimeout, NULL, NULL);
@@ -208,6 +212,14 @@ static void followSystemScheme(void) {
 		useSystemScheme(value);
 		g_variant_unref(value);
 		g_variant_unref(reply);
+	}
+}
+
+static void useTheme(void) {
+	gboolean follows = g_str_equal(look.theme, "system");
+	g_object_set(gtk_settings_get_default(), PREFERS_DARK, follows ? pod.systemDark : g_str_equal(look.theme, "dark"), NULL);
+	if (follows) {
+		followSystemScheme();
 	}
 }
 
@@ -525,6 +537,12 @@ static void buildLine(void) {
 	addZoom();
 }
 
+static void activeChanged(GObject *window, GParamSpec *property, gpointer data) {
+	if (pod.ready && gtk_window_is_active(GTK_WINDOW(window))) {
+		podFocused();
+	}
+}
+
 static void buildWindow(void) {
 	pod.window = gtk_window_new();
 	gtk_window_set_title(GTK_WINDOW(pod.window), "Dolphin");
@@ -533,6 +551,7 @@ static void buildWindow(void) {
 	gtk_widget_set_size_request(pod.window, 320, 200);
 	gtk_widget_add_css_class(pod.window, "dolphin");
 	g_signal_connect(pod.window, "close-request", G_CALLBACK(windowClosed), NULL);
+	g_signal_connect(pod.window, "notify::is-active", G_CALLBACK(activeChanged), NULL);
 
 	GtkEventController *keys = gtk_event_controller_key_new();
 	gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
@@ -919,15 +938,17 @@ static void useFilters(WebKitUserContentManager *content) {
 	}
 }
 
-static Tab *addTab(WebKitWebView *opener) {
-	Tab *tab = g_new0(Tab, 1);
-	tab->id = ++pod.lastTab;
+static void useScripts(WebKitUserContentManager *content) {
+	webkit_user_content_manager_remove_all_scripts(content);
+	addScript(content, pod.keyScript, SCRIPT_WORLD);
+	addScript(content, pod.pageScript, NULL);
+}
 
+static void giveView(Tab *tab, WebKitWebView *opener) {
 	WebKitUserContentManager *content = webkit_user_content_manager_new();
 	g_signal_connect(content, "script-message-received::dolphin", G_CALLBACK(messageReceived), tab);
 	webkit_user_content_manager_register_script_message_handler(content, "dolphin", SCRIPT_WORLD);
-	addScript(content, pod.keyScript, SCRIPT_WORLD);
-	addScript(content, pod.pageScript, NULL);
+	useScripts(content);
 	useFilters(content);
 
 	tab->web = opener
@@ -952,8 +973,45 @@ static Tab *addTab(WebKitWebView *opener) {
 	g_signal_connect(webkit_web_view_get_find_controller(tab->web), "failed-to-find-text", G_CALLBACK(findFailed), tab);
 
 	gtk_stack_add_child(GTK_STACK(pod.pages), GTK_WIDGET(tab->web));
+}
+
+static Tab *addTab(WebKitWebView *opener) {
+	Tab *tab = g_new0(Tab, 1);
+	tab->id = ++pod.lastTab;
+	giveView(tab, opener);
 	g_hash_table_insert(pod.tabs, GINT_TO_POINTER(tab->id), tab);
 	return tab;
+}
+
+static void retire(WebKitWebView *web, Tab *tab) {
+	g_signal_handlers_disconnect_by_data(web, tab);
+	g_signal_handlers_disconnect_by_data(webkit_web_view_get_user_content_manager(web), tab);
+	g_signal_handlers_disconnect_by_data(webkit_web_view_get_find_controller(web), tab);
+	webkit_web_view_stop_loading(web);
+	gtk_stack_remove(GTK_STACK(pod.pages), GTK_WIDGET(web));
+}
+
+static void replaceView(Tab *tab) {
+	WebKitWebView *old = tab->web;
+	WebKitWebViewSessionState *state = tab->pageURL ? webkit_web_view_get_session_state(old) : NULL;
+	gboolean focused = gtk_widget_has_focus(GTK_WIDGET(old));
+	giveView(tab, NULL);
+	webkit_web_view_set_zoom_level(tab->web, webkit_web_view_get_zoom_level(old));
+	if (tab == pod.active) {
+		gtk_stack_set_visible_child(GTK_STACK(pod.pages), GTK_WIDGET(tab->web));
+	}
+	if (focused) {
+		gtk_widget_grab_focus(GTK_WIDGET(tab->web));
+	}
+	retire(old, tab);
+	if (state) {
+		webkit_web_view_restore_session_state(tab->web, state);
+		webkit_web_view_session_state_unref(state);
+		WebKitBackForwardListItem *item = webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(tab->web));
+		if (item) {
+			webkit_web_view_go_to_back_forward_list_item(tab->web, item);
+		}
+	}
 }
 
 static void ownPageRequested(WebKitURISchemeRequest *request, gpointer data) {
@@ -1189,6 +1247,7 @@ static void openSession(const char *dataDir, const char *cookies) {
 		webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(pod.session),
 		                                        WEBKIT_COOKIE_POLICY_ACCEPT_NEVER);
 	}
+	g_signal_connect(pod.session, "download-started", G_CALLBACK(downloadStarted), NULL);
 	g_free(saved);
 }
 
@@ -1215,6 +1274,9 @@ static void wipeVisitedSites(WebKitNetworkSession *session) {
 }
 
 void podSetLook(const char *theme, const char *font, int size, const char *colors) {
+	g_free(look.theme);
+	g_free(look.font);
+	g_strfreev(look.colors);
 	look.theme = g_strdup(theme);
 	look.font = g_strdup(font);
 	look.size = size;
@@ -1247,6 +1309,12 @@ static guint keyNamed(const char *name) {
 }
 
 void podSetShortcuts(const char *text) {
+	if (look.shortcuts) {
+		for (guint i = 0; i < look.shortcuts->len; i++) {
+			g_free(g_array_index(look.shortcuts, Shortcut, i).action);
+		}
+		g_array_unref(look.shortcuts);
+	}
 	look.shortcuts = g_array_new(FALSE, FALSE, sizeof(Shortcut));
 	char **lines = g_strsplit(text, "\n", -1);
 	for (char **line = lines; *line; line++) {
@@ -1273,11 +1341,8 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const
 	pod.css = gtk_css_provider_new();
 	gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(pod.css),
 	                                           GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-	if (g_str_equal(look.theme, "system")) {
-		followSystemScheme();
-	} else {
-		g_object_set(gtk_settings_get_default(), PREFERS_DARK, g_str_equal(look.theme, "dark"), NULL);
-	}
+	g_object_get(gtk_settings_get_default(), PREFERS_DARK, &pod.systemDark, NULL);
+	useTheme();
 	useColors();
 	g_signal_connect(gtk_settings_get_default(), "notify::" PREFERS_DARK, G_CALLBACK(useColors), NULL);
 
@@ -1287,8 +1352,8 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const
 		wipeVisitedSites(saved);
 		g_object_unref(saved);
 	}
+	pod.dataDir = g_strdup(dataDir);
 	openSession(dataDir, cookies);
-	g_signal_connect(pod.session, "download-started", G_CALLBACK(downloadStarted), NULL);
 	webkit_web_context_register_uri_scheme(webkit_web_context_get_default(), "dolphin", ownPageRequested, NULL, NULL);
 	pod.settings = webkit_settings_new();
 	webkit_settings_set_enable_back_forward_navigation_gestures(pod.settings, TRUE);
@@ -1302,12 +1367,58 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const
 	}
 }
 
-void podSetKeys(const char *script) {
-	pod.keyScript = g_strdup(script);
+void podSetScripts(const char *keys, const char *page) {
+	g_free(pod.keyScript);
+	g_free(pod.pageScript);
+	pod.keyScript = *keys ? g_strdup(keys) : NULL;
+	pod.pageScript = *page ? g_strdup(page) : NULL;
+	GHashTableIter tabs;
+	gpointer tab;
+	g_hash_table_iter_init(&tabs, pod.tabs);
+	while (g_hash_table_iter_next(&tabs, NULL, &tab)) {
+		useScripts(webkit_web_view_get_user_content_manager(((Tab *)tab)->web));
+	}
 }
 
-void podSetPageScript(const char *script) {
-	pod.pageScript = g_strdup(script);
+void podRunInPages(const char *script, const char *start) {
+	GHashTableIter tabs;
+	gpointer tab;
+	g_hash_table_iter_init(&tabs, pod.tabs);
+	while (g_hash_table_iter_next(&tabs, NULL, &tab)) {
+		WebKitWebView *web = ((Tab *)tab)->web;
+		const char *url = webkit_web_view_get_uri(web);
+		if (url && g_str_has_prefix(url, start)) {
+			webkit_web_view_evaluate_javascript(web, script, -1, SCRIPT_WORLD, NULL, NULL, NULL, NULL);
+		}
+	}
+}
+
+void podRestyle(void) {
+	useTheme();
+	useColors();
+	while (pod.tabItems->len > 0) {
+		gtk_widget_unparent(g_ptr_array_steal_index(pod.tabItems, pod.tabItems->len - 1));
+	}
+	gtk_widget_queue_resize(pod.strip);
+}
+
+void podUseShortcuts(void) {
+}
+
+void podSetCookies(const char *cookies) {
+	WebKitNetworkSession *old = pod.session;
+	leaveFullscreen();
+	openSession(pod.dataDir, cookies);
+	GList *tabs = g_hash_table_get_values(pod.tabs);
+	for (GList *tab = tabs; tab; tab = tab->next) {
+		replaceView(tab->data);
+	}
+	g_list_free(tabs);
+	g_object_unref(old);
+}
+
+void podSetSaveHistory(bool saveHistory) {
+	pod.saveHistory = saveHistory;
 }
 
 void podSetFilters(const char *dir, const char *filterID) {
@@ -1404,14 +1515,10 @@ void podCloseTab(int id) {
 		leaveFullscreen();
 	}
 	g_hash_table_remove(pod.tabs, GINT_TO_POINTER(id));
-	g_signal_handlers_disconnect_by_data(tab->web, tab);
-	g_signal_handlers_disconnect_by_data(webkit_web_view_get_user_content_manager(tab->web), tab);
-	g_signal_handlers_disconnect_by_data(webkit_web_view_get_find_controller(tab->web), tab);
 	if (tab == pod.active) {
 		pod.active = NULL;
 	}
-	webkit_web_view_stop_loading(tab->web);
-	gtk_stack_remove(GTK_STACK(pod.pages), GTK_WIDGET(tab->web));
+	retire(tab->web, tab);
 	g_free(tab->pageURL);
 	g_free(tab);
 	if (g_hash_table_size(pod.tabs) == 0) {

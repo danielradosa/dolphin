@@ -89,7 +89,7 @@ You can change all of these in the config file, except the ones for going to a t
 
 ### Single-letter keys
 
-Dolphin can also be controlled with single letters, as in Vim. This is off at first, because games and sites with their own shortcuts need those letters. Turn on "Single-letter keys" in `dolphin:settings` and restart Dolphin.
+Dolphin can also be controlled with single letters, as in Vim. This is off at first, because games and sites with their own shortcuts need those letters. Turn on "Single-letter keys" in `dolphin:settings`.
 
 | Key | What it does |
 |---|---|
@@ -136,7 +136,7 @@ Both are plain text files, `history` and `downloads`, in `~/.local/share/dolphin
 
 ## Settings
 
-Type `dolphin:settings` in the address bar. Changes are saved right away, and the page tells you when one needs a restart. Dolphin remembers the size and place of its window by itself.
+Type `dolphin:settings` in the address bar. Changes are saved and used right away. Pages that are already open only need a reload after a change to the ad blocker, which takes a few seconds to get ready. Dolphin remembers the size and place of its window by itself.
 
 ## Config file
 
@@ -154,7 +154,7 @@ nvim ~/.config/dolphin/config          # macOS, Linux
 nvim $env:APPDATA\dolphin\config       # Windows, in PowerShell
 ```
 
-Restart Dolphin after you edit the file. The settings page leaves your own comments in it alone. Your bookmarks are in the same folder, in a file called `bookmarks`, with one `name address` per line.
+When you edit the file and go back to Dolphin, it loads the file again and tells you if it cannot read a line. The settings page leaves your own comments in it alone. Your bookmarks are in the same folder, in a file called `bookmarks`, with one `name address` per line.
 
 ### Example
 

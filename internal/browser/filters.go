@@ -23,31 +23,49 @@ func (d *Dolphin) updateFilters() {
 	tide := d.tide
 	go func() {
 		err := blocker.Update(d.cove.FiltersDir(), tide)
-		skimmer, blocks := blocker.NewSkimmer(d.cove.FiltersDir(), tide), blocker.NewBlockList(d.cove.FiltersDir(), tide)
-		if engine.ChecksRequests {
-			skimmer.Blocked()
-		}
-		d.pod.Later(func() { d.useFilters(skimmer, blocks, err) })
+		d.pod.Later(func() {
+			d.updating = false
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "dolphin:", err)
+				d.pod.ShowMessage(err.Error(), true)
+			} else {
+				d.pod.ShowMessage("The block list is up to date", false)
+			}
+			d.useNewFilters()
+		})
 	}()
 }
 
-func (d *Dolphin) useFilters(skimmer *blocker.Skimmer, blocks blocker.BlockList, problem error) {
-	if problem != nil {
-		fmt.Fprintln(os.Stderr, "dolphin:", problem)
+func (d *Dolphin) followFilters() {
+	if blocker.WantsDownload(d.cove.FiltersDir(), d.tide) {
+		d.updateFilters()
+	} else {
+		d.useNewFilters()
 	}
-	d.skimmer = skimmer
+}
+
+func (d *Dolphin) useNewFilters() {
+	blocks := blocker.NewBlockList(d.cove.FiltersDir(), d.tide)
+	if d.updating || blocks.ID == d.blocks.ID {
+		return
+	}
+	d.updating = true
+	d.skimmer = blocker.NewSkimmer(d.cove.FiltersDir(), d.tide)
+	if engine.ChecksRequests {
+		go d.skimmer.Blocked()
+	}
 	d.pod.SetBlockList(blocks, func(ok bool) {
 		d.updating = false
-		if ok {
-			d.blocks = blocks.ID
-		}
-		switch {
-		case problem != nil:
-			d.pod.ShowMessage(problem.Error(), true)
-		case !ok:
+		if !ok {
 			d.pod.ShowMessage("The ad blocker could not use the new list", true)
-		default:
-			d.pod.ShowMessage("The block list is up to date. Reload to use it on this page", false)
+			return
 		}
+		d.blocks = blocks
+		if blocks.ID == "" {
+			d.pod.ShowMessage("Ads are no longer blocked. Reload to see them on this page", false)
+		} else {
+			d.pod.ShowMessage("The ad blocker is ready. Reload to use it on this page", false)
+		}
+		d.useNewFilters()
 	})
 }

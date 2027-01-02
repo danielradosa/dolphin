@@ -4,13 +4,14 @@ import (
 	"strings"
 	"testing"
 
+	"dolphin/internal/blocker"
 	"dolphin/internal/config"
 	"dolphin/internal/engine"
 )
 
 func testDolphin() *Dolphin {
 	tide := config.DefaultTide()
-	return &Dolphin{look: tide.Look, pages: engine.PagePrefix + "secret/", tide: tide, blocks: "some", buoys: map[string]string{}}
+	return &Dolphin{pages: engine.PagePrefix + "secret/", tide: tide, blocks: blocker.BlockList{ID: "some"}, buoys: map[string]string{}}
 }
 
 func TestAddressesAreLocated(t *testing.T) {
@@ -113,7 +114,7 @@ func TestStartPageListsBookmarks(t *testing.T) {
 		t.Error("bookmarks are not in order")
 	}
 
-	d.blocks = ""
+	d.blocks = blocker.BlockList{}
 	if !strings.Contains(d.page(d.pages+"blank"), "not blocked yet") {
 		t.Error("nothing says that ads are not blocked")
 	}
@@ -128,18 +129,18 @@ func TestOwnPagesFollowTheLook(t *testing.T) {
 		}
 	}
 
-	d.look = config.Look{Theme: "dark", Font: "Helvetica Neue", Size: 18, Colors: map[string]config.Shade{
+	d.tide.Look = config.Look{Theme: "dark", Font: "Helvetica Neue", Size: 18, Colors: map[string]config.Shade{
 		"bar": {Light: "#111111", Dark: "#222222"}, "page": {Light: "#333333", Dark: "#444444"}, "text": {Light: "#555555", Dark: "#666666"},
 		"quiet": {Light: "#777777", Dark: "#888888"}, "error": {Light: "#999999", Dark: "#aaaaaa"},
 	}}
 	page = d.problemPage(engine.Problem{Kind: "no_site", Address: "https://a.com"})
 	for _, want := range []string{"color-scheme: dark;", `--font: "Helvetica Neue", "Segoe UI"`, "--small: 18px;", "--big: 19.5px;",
-		"--page: light-dark(#333333, #444444);", "--ink: light-dark(#555555, #666666);", "--error: light-dark(#999999, #aaaaaa);"} {
+		"--page: light-dark(#333333, #444444);", "--text: light-dark(#555555, #666666);", "--error: light-dark(#999999, #aaaaaa);"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("%q is missing in %s", want, page[:900])
 		}
 	}
-	if script := blankPageScript(d.look); !strings.Contains(script, "color-scheme:dark;background:light-dark(#333333,#444444)") {
+	if script := blankPageScript(d.tide.Look); !strings.Contains(script, "color-scheme:dark;background:light-dark(#333333,#444444)") {
 		t.Errorf("empty pages get %s", script)
 	}
 }

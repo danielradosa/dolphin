@@ -42,6 +42,7 @@ func (d *Dolphin) zoomTo(percent int) {
 	if err := config.SaveSetting(d.cove.ConfigFile(), "zoom", strings.Join(d.tide.ZoomLines(), "\n")); err != nil {
 		d.pod.ShowMessage("The zoom is not saved: "+err.Error(), true)
 	}
+	d.configSeen = config.StampOf(d.cove.ConfigFile())
 }
 
 func (d *Dolphin) zoomTabs() {

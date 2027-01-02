@@ -13,8 +13,12 @@ package engine
 void podSetLook(const char *theme, const char *font, int size, const char *colors);
 void podSetShortcuts(const char *shortcuts);
 void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const char *windowState);
-void podSetKeys(const char *script);
-void podSetPageScript(const char *script);
+void podSetScripts(const char *keys, const char *page);
+void podRunInPages(const char *script, const char *start);
+void podRestyle(void);
+void podUseShortcuts(void);
+void podSetCookies(const char *cookies);
+void podSetSaveHistory(bool saveHistory);
 void podSetFilters(const char *dir, const char *id);
 void podApplyFilters(void);
 void podCompileFilters(int parts);
@@ -69,6 +73,7 @@ type webkitPod struct {
 	blocks      blocker.BlockList
 	rules       []string
 	filtersDone func(ok bool)
+	keyScript   string
 	queueLock   sync.Mutex
 	queue       []func()
 }
@@ -85,13 +90,44 @@ func NewPod(opts PodOptions, w Whistles) (Pod, error) {
 		})
 	})
 	activePod.setFilters(opts.BlockList)
-	if opts.KeyScript != nil {
-		withCString(opts.KeyScript(sendToWebKit), func(script *C.char) { C.podSetKeys(script) })
-	}
-	if opts.PageScript != "" {
-		withCString(opts.PageScript, func(script *C.char) { C.podSetPageScript(script) })
-	}
+	activePod.setScripts()
 	return activePod, nil
+}
+
+func (p *webkitPod) Apply(opts PodOptions) {
+	old, oldKeys := p.opts, p.keyScript
+	p.opts = opts
+	if !opts.Look.Equal(old.Look) {
+		setLook(opts.Look)
+		C.podRestyle()
+		runInPages(opts.LookChange, opts.Pages)
+	}
+	if lines := shortcutLines(opts.Shortcuts); lines != shortcutLines(old.Shortcuts) {
+		withCString(lines, func(shortcuts *C.char) { C.podSetShortcuts(shortcuts) })
+		C.podUseShortcuts()
+	}
+	if p.setScripts(); p.keyScript != oldKeys {
+		runInPages(opts.KeyChange(sendToWebKit), "")
+	}
+	if opts.SaveHistory != old.SaveHistory {
+		C.podSetSaveHistory(C.bool(opts.SaveHistory))
+	}
+	if opts.Cookies != old.Cookies {
+		withCString(opts.Cookies, func(cookies *C.char) { C.podSetCookies(cookies) })
+	}
+}
+
+func (p *webkitPod) setScripts() {
+	p.keyScript = p.opts.KeyScript(sendToWebKit)
+	withCString(p.keyScript, func(keys *C.char) {
+		withCString(p.opts.PageScript, func(page *C.char) { C.podSetScripts(keys, page) })
+	})
+}
+
+func runInPages(script, start string) {
+	withCString(script, func(script *C.char) {
+		withCString(start, func(start *C.char) { C.podRunInPages(script, start) })
+	})
 }
 
 func setLook(look config.Look) {
@@ -231,6 +267,11 @@ func (p *webkitPod) SetTitle(title string) {
 }
 
 func (p *webkitPod) Run() { C.podRun() }
+
+//export podFocused
+func podFocused() {
+	activePod.whistles.OnFocus()
+}
 
 //export podReady
 func podReady() {

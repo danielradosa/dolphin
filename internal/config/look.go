@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,10 @@ func DefaultLook() Look {
 			"error": {"#a3201a", "#ff9c94"},
 		},
 	}
+}
+
+func (l Look) Equal(other Look) bool {
+	return l.Theme == other.Theme && l.Font == other.Font && l.Size == other.Size && maps.Equal(l.Colors, other.Colors)
 }
 
 func (l Look) OwnColors() []string {

@@ -1,6 +1,13 @@
 "use strict";
-((send, report, expose) => {
-  const keys = new Map(Object.entries(KEYS));
+((binds, send, report, expose) => {
+  const changeKeys = Symbol.for("dolphin.keys");
+  if (window[changeKeys]) {
+    window[changeKeys](binds);
+    return;
+  }
+  if (!binds) return;
+
+  let keys = new Map(Object.entries(binds));
   const letters = "asdfghjkl";
   const scrollStep = 80;
   const openWindow = window.open.bind(window);
@@ -28,7 +35,7 @@
 
   const reportMode = () => {
     setTimeout(() => {
-      const mode = document.hasFocus() ? currentMode() : "";
+      const mode = keys && document.hasFocus() ? currentMode() : "";
       if (mode) report(mode);
     }, 0);
   };
@@ -156,7 +163,7 @@
   };
 
   addEventListener("keydown", event => {
-    if (!event.isTrusted || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!keys || !event.isTrusted || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     if (hints) {
       stop(event);
       typeHint(event.key);
@@ -179,5 +186,10 @@
 
   addEventListener("focus", reportMode, true);
   addEventListener("blur", reportMode, true);
+  window[changeKeys] = next => {
+    if (hints) closeHints();
+    keys = next && new Map(Object.entries(next));
+    reportMode();
+  };
   expose(currentMode);
-})(SEND);
+})(KEYS, SEND);

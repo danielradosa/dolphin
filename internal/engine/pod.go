@@ -23,6 +23,7 @@ type Pod interface {
 	Find(text string)
 	FocusURLBar(start string)
 	Later(f func())
+	Apply(opts PodOptions)
 	SetBlockList(list blocker.BlockList, done func(ok bool))
 	DownloadProgress(id int) (received, total int64)
 	StopDownload(id int)
@@ -48,7 +49,9 @@ type PodOptions struct {
 	RequiresHTTPS func(url string) bool
 	ShouldBlock   func(url, pageURL string) bool
 	KeyScript     func(send string) string
+	KeyChange     func(send string) string
 	PageScript    string
+	LookChange    string
 	Pages         string // secret start of the addresses of dolphin's own pages
 	Page          func(url string) string
 }
@@ -75,6 +78,7 @@ type Whistles struct {
 	OnDownload      func(address, name, folder string) (id int, path string)
 	OnDownloadEnd   func(id int, size int64, problem string)
 	OnQuit          func(windowState string)
+	OnFocus         func()
 }
 
 type Problem struct {

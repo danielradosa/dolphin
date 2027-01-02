@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 )
 
 type Cove struct {
@@ -58,6 +59,19 @@ func (c Cove) HistoryFile() string   { return filepath.Join(c.Data, "history") }
 func (c Cove) DownloadsFile() string { return filepath.Join(c.Data, "downloads") }
 
 func (c Cove) FiltersDir() string { return filepath.Join(c.Cache, "filters") }
+
+type Stamp struct {
+	changed time.Time
+	size    int64
+}
+
+func StampOf(path string) Stamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Stamp{}
+	}
+	return Stamp{changed: info.ModTime(), size: info.Size()}
+}
 
 func (c Cove) EnsureDirs() error {
 	for _, dir := range []string{c.Config, c.Cache, c.Data, c.EngineDataDir(), c.FiltersDir()} {

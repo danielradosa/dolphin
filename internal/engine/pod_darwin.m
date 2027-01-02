@@ -185,6 +185,8 @@ static NSFont *fontOf(CGFloat size, NSFontWeight weight) {
 @interface MacPod : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, WKNavigationDelegate,
                              WKUIDelegate, WKScriptMessageHandler, WKURLSchemeHandler, WKDownloadDelegate>
 @property(strong) NSWindow *window;
+@property(strong) FillView *backdrop;
+@property(strong) FillView *line;
 @property(strong) FillView *addressBox;
 @property(strong) AddressField *urlBar;
 @property(strong) NSTextField *message;
@@ -530,18 +532,78 @@ static void wipeSavedCookies(void) {
 	self.window.delegate = self;
 	[self.window center];
 
-	FillView *backdrop = [[FillView alloc] initWithFrame:self.window.contentView.bounds];
-	backdrop.fill = pageColor();
-	backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-	[self.window.contentView addSubview:backdrop];
+	self.backdrop = [[FillView alloc] initWithFrame:self.window.contentView.bounds];
+	self.backdrop.fill = pageColor();
+	self.backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+	[self.window.contentView addSubview:self.backdrop];
 	[self buildLine];
 	[self buildTabStrip];
 
 	self.config = [self webConfiguration];
+	[self.config.userContentController addScriptMessageHandler:self
+	                                              contentWorld:WKContentWorld.defaultClientWorld
+	                                                      name:@"dolphin"];
 	self.tabs = [NSMutableDictionary new];
 	self.downloads = [NSMutableDictionary new];
 	self.waitingURLs = [NSMutableArray new];
 	self.window.initialFirstResponder = self.urlBar;
+}
+
+- (void)useTheme {
+	NSAppearanceName name = [themeName isEqualToString:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+	NSApp.appearance = [themeName isEqualToString:@"system"] ? nil : [NSAppearance appearanceNamed:name];
+}
+
+- (void)restyle {
+	BOOL wasEditing = self.editing;
+	[self useTheme];
+	self.window.backgroundColor = barColor();
+	self.backdrop.fill = pageColor();
+	[self.line removeFromSuperview];
+	[self.tabStrip removeFromSuperview];
+	[self buildLine];
+	[self buildTabStrip];
+	for (TabView *web in self.tabs.allValues) {
+		web.frame = [self pageFrame];
+	}
+	self.window.initialFirstResponder = self.urlBar;
+	if (wasEditing) {
+		[self focusPage];
+	}
+}
+
+- (void)useCookies:(NSString *)cookies {
+	self.cookies = cookies;
+	if (![cookies isEqualToString:@"persistent"]) {
+		wipeSavedCookies();
+	}
+	WKUserContentController *content = self.config.userContentController;
+	self.config = [self webConfiguration];
+	self.config.userContentController = content;
+	[self applyCookiePolicy:^{
+		for (TabView *web in self.tabs.allValues) {
+			[self replace:web];
+		}
+	}];
+}
+
+- (void)replace:(TabView *)old {
+	BOOL shown = old == self.web, focused = [self.window.firstResponder isKindOfClass:NSView.class] &&
+		[(NSView *)self.window.firstResponder isDescendantOf:old];
+	id state = old.pageURL ? old.interactionState : nil;
+	TabView *web = [self viewForTab:old.tab configuration:self.config];
+	web.pageZoom = old.pageZoom;
+	web.hidden = !shown;
+	if (shown) {
+		self.web = web;
+	}
+	if (focused) {
+		[self focusPage];
+	}
+	[self retire:old];
+	if (state) {
+		web.interactionState = state;
+	}
 }
 
 - (NSTextField *)labelWithFont:(NSFont *)font color:(NSColor *)color frame:(NSRect)frame {
@@ -560,6 +622,7 @@ static void wipeSavedCookies(void) {
 	line.fill = barColor();
 	line.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
 	[content addSubview:line];
+	self.line = line;
 
 	self.mode = @"";
 	self.modeLabel = [self labelWithFont:fontOf(12, NSFontWeightMedium)
@@ -743,6 +806,12 @@ static void wipeSavedCookies(void) {
 	self.plus.frame = NSMakeRect(x + 5, scaled(4), scaled(20), scaled(20));
 }
 
+- (void)windowDidBecomeKey:(NSNotification *)note {
+	if (self.ready) {
+		podFocused();
+	}
+}
+
 - (void)windowDidResize:(NSNotification *)note {
 	[self layoutTabItems];
 }
@@ -755,8 +824,12 @@ static void wipeSavedCookies(void) {
 }
 
 - (TabView *)addTabWithConfiguration:(WKWebViewConfiguration *)config {
+	return [self viewForTab:++self.lastTab configuration:config];
+}
+
+- (TabView *)viewForTab:(int)tab configuration:(WKWebViewConfiguration *)config {
 	TabView *web = [[TabView alloc] initWithFrame:[self pageFrame] configuration:config];
-	web.tab = ++self.lastTab;
+	web.tab = tab;
 	web.hidden = YES;
 	web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 	web.allowsBackForwardNavigationGestures = YES;
@@ -786,11 +859,7 @@ static void wipeSavedCookies(void) {
 	previous.hidden = YES;
 }
 
-- (void)closeTab:(int)tab {
-	TabView *web = self.tabs[@(tab)];
-	if (!web) {
-		return;
-	}
+- (void)retire:(TabView *)web {
 	[web removeObserver:self forKeyPath:@"URL"];
 	[web removeObserver:self forKeyPath:@"title"];
 	[web removeObserver:self forKeyPath:@"loading"];
@@ -798,6 +867,14 @@ static void wipeSavedCookies(void) {
 	web.UIDelegate = nil;
 	[web stopLoading];
 	[web removeFromSuperview];
+}
+
+- (void)closeTab:(int)tab {
+	TabView *web = self.tabs[@(tab)];
+	if (!web) {
+		return;
+	}
+	[self retire:web];
 	[self.tabs removeObjectForKey:@(tab)];
 	if (self.tabs.count == 0) {
 		self.ready = NO;
@@ -1568,14 +1645,11 @@ void podSetShortcuts(const char *lines) {
 void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const char *windowState) {
 	[NSApplication sharedApplication];
 	NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
-	if (![themeName isEqualToString:@"system"]) {
-		BOOL dark = [themeName isEqualToString:@"dark"];
-		NSApp.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-	}
 	pod = [MacPod new];
 	pod.cookies = text(cookies);
 	pod.saveHistory = saveHistory;
 	NSApp.delegate = pod;
+	[pod useTheme];
 	if (!saveHistory) {
 		wipeVisitedSites();
 	}
@@ -1590,22 +1664,48 @@ void podCreate(const char *dataDir, const char *cookies, bool saveHistory, const
 	[pod watchInput];
 }
 
-void podSetKeys(const char *script) {
-	WKUserContentController *content = pod.config.userContentController;
-	WKContentWorld *world = WKContentWorld.defaultClientWorld;
-	[content addUserScript:[[WKUserScript alloc] initWithSource:text(script)
-	                                              injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-	                                           forMainFrameOnly:NO
-	                                             inContentWorld:world]];
-	[content addScriptMessageHandler:pod contentWorld:world name:@"dolphin"];
-}
-
-void podSetPageScript(const char *script) {
+static void addScript(const char *script, WKContentWorld *world) {
+	if (!*script) {
+		return;
+	}
 	[pod.config.userContentController
 		addUserScript:[[WKUserScript alloc] initWithSource:text(script)
 		                                     injectionTime:WKUserScriptInjectionTimeAtDocumentStart
 		                                  forMainFrameOnly:NO
-		                                    inContentWorld:WKContentWorld.pageWorld]];
+		                                    inContentWorld:world]];
+}
+
+void podSetScripts(const char *keys, const char *page) {
+	[pod.config.userContentController removeAllUserScripts];
+	addScript(keys, WKContentWorld.defaultClientWorld);
+	addScript(page, WKContentWorld.pageWorld);
+}
+
+void podRunInPages(const char *script, const char *start) {
+	for (TabView *web in pod.tabs.allValues) {
+		if (web.URL && (!*start || [web.URL.absoluteString hasPrefix:text(start)])) {
+			[web evaluateJavaScript:text(script)
+			                inFrame:nil
+			         inContentWorld:WKContentWorld.defaultClientWorld
+			      completionHandler:nil];
+		}
+	}
+}
+
+void podRestyle(void) {
+	[pod restyle];
+}
+
+void podUseShortcuts(void) {
+	[pod buildMenu];
+}
+
+void podSetCookies(const char *cookies) {
+	[pod useCookies:text(cookies)];
+}
+
+void podSetSaveHistory(bool saveHistory) {
+	pod.saveHistory = saveHistory;
 }
 
 void podSetFilters(const char *dir, const char *filterID) {

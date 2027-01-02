@@ -31,6 +31,7 @@ const (
 	viewAddSourceChanged           = 11
 	viewAddFrameNavigationStarting = 17
 	viewAddScript                  = 27
+	viewRemoveScript               = 28
 	viewExecuteScript              = 29
 	viewAddNewWindowRequested      = 44
 	viewAddDocumentTitleChanged    = 46
@@ -178,6 +179,8 @@ type winTab struct {
 	upgrades  int
 	diedAt    time.Time
 	keyPrefix string
+	script    string
+	scriptID  string
 	zoom      int
 	handlers  []*comHandler
 }
@@ -199,7 +202,13 @@ func (t *winTab) addScript(script string, done func()) {
 		done()
 		return
 	}
-	added := t.newHandler(func(uintptr, *comObject) { done() })
+	t.script = script
+	added := t.newHandler(func(_ uintptr, id *comObject) {
+		if id != nil {
+			t.scriptID = windows.UTF16PtrToString((*uint16)(unsafe.Pointer(id)))
+		}
+		done()
+	})
 	view := (*comObject)(unsafe.Pointer(t.view))
 	result, _, _ := view.vtbl[viewAddScript].Call(
 		uintptr(unsafe.Pointer(view)),
@@ -209,6 +218,16 @@ func (t *winTab) addScript(script string, done func()) {
 	if int32(result) < 0 {
 		done()
 	}
+}
+
+func (t *winTab) removeScript() {
+	id, err := windows.UTF16PtrFromString(t.scriptID)
+	if err != nil || t.scriptID == "" {
+		return
+	}
+	t.scriptID = ""
+	view := (*comObject)(unsafe.Pointer(t.view))
+	view.vtbl[viewRemoveScript].Call(uintptr(unsafe.Pointer(view)), uintptr(unsafe.Pointer(id)))
 }
 
 func (t *winTab) readMode(done func(mode string)) {

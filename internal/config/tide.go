@@ -51,20 +51,23 @@ func DefaultTide() Tide {
 }
 
 func LoadTide(path string) (Tide, error) {
-	f, err := os.Open(path)
-	if os.IsNotExist(err) {
-		return DefaultTide(), nil
-	}
-	if err != nil {
-		return DefaultTide(), err
-	}
-	defer f.Close()
-
-	t, problems, err := readTide(f)
+	t, problems, err := CheckTide(path)
 	for _, problem := range problems {
 		fmt.Fprintln(os.Stderr, "dolphin: config", problem)
 	}
 	return t, err
+}
+
+func CheckTide(path string) (Tide, []string, error) {
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return DefaultTide(), nil, nil
+	}
+	if err != nil {
+		return DefaultTide(), nil, err
+	}
+	defer f.Close()
+	return readTide(f)
 }
 
 func readTide(from io.Reader) (Tide, []string, error) {

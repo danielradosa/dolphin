@@ -24,6 +24,9 @@ type fakePod struct {
 	opened   []string
 	reloads  int
 
+	applied []engine.PodOptions
+	blocks  []string
+
 	zooms     []string
 	shownZoom int
 }
@@ -41,6 +44,11 @@ func (p *fakePod) SetZoom(tab, percent int) {
 }
 func (p *fakePod) ShowMessage(text string, _ bool) {
 	p.messages = append(p.messages, text)
+}
+func (p *fakePod) Apply(opts engine.PodOptions) { p.applied = append(p.applied, opts) }
+func (p *fakePod) SetBlockList(list blocker.BlockList, done func(bool)) {
+	p.blocks = append(p.blocks, list.ID)
+	done(true)
 }
 func (p *fakePod) Reload()                             { p.reloads++ }
 func (p *fakePod) StopDownload(id int)                 { p.stopped = append(p.stopped, id) }
@@ -65,7 +73,7 @@ func startDolphin(t *testing.T, folder, settings string) (*Dolphin, *fakePod) {
 		t.Fatal(err)
 	}
 	pod := &fakePod{}
-	d := &Dolphin{look: tide.Look, cove: cove, tide: tide, skimmer: blocker.NewSkimmer(folder, tide), buoys: map[string]string{},
+	d := &Dolphin{configSeen: config.StampOf(cove.ConfigFile()), cove: cove, tide: tide, skimmer: blocker.NewSkimmer(folder, tide), buoys: map[string]string{},
 		pages: engine.PagePrefix + "secret/", pod: pod, session: loadSession(cove.SessionFile())}
 	d.handleReady()
 	return d, pod
@@ -146,6 +154,66 @@ func TestABrokenSessionFileIsIgnored(t *testing.T) {
 		if d, _ := startDolphin(t, folder, "restore_tabs = yes\n"); len(d.tabs) != 1 || d.activeTab != 0 {
 			t.Errorf("%q: %d tabs, active %d", text, len(d.tabs), d.activeTab)
 		}
+	}
+}
+
+func TestSettingsApplyAtOnce(t *testing.T) {
+	d, pod := startDolphin(t, t.TempDir(), "")
+	d.handleSetting("name=theme&value=dark")
+	d.handleSetting("name=letter_keys&value=yes")
+	d.handleSetting("name=cookies&value=none")
+	d.handleSetting("name=shortcut&value=ctrl%2Bj+zoom_in")
+	last := pod.applied[len(pod.applied)-1]
+	if last.Look.Theme != "dark" || last.Cookies != "none" || last.Shortcuts[0].Action != "zoom_in" ||
+		!strings.Contains(last.KeyScript(""), "keydown") || !strings.Contains(last.LookChange, "color-scheme: dark") {
+		t.Errorf("applied %+v", last)
+	}
+	d.handleSetting("name=letter_keys&value=no")
+	if last := pod.applied[len(pod.applied)-1]; strings.Contains(last.KeyScript(""), "keydown") || !strings.Contains(last.KeyChange(""), "(null, ") {
+		t.Errorf("the letters stay on: %s", last.KeyChange(""))
+	}
+	for _, message := range pod.messages {
+		if strings.Contains(message, "estart") {
+			t.Errorf("message %q", message)
+		}
+	}
+}
+
+func TestTheAdBlockerFollowsTheSettings(t *testing.T) {
+	d, pod := startDolphin(t, t.TempDir(), "")
+	d.handleSetting("name=adblock&value=yes")
+	d.handleSetting("name=allow_ads&value=a.com")
+	d.handleSetting("name=homepage&value=https://a.com")
+	d.handleSetting("name=adblock&value=no")
+	if len(pod.blocks) != 3 || pod.blocks[0] == "" || pod.blocks[0] == pod.blocks[1] || pod.blocks[2] != "" {
+		t.Errorf("block lists %q", pod.blocks)
+	}
+	if d.skimmer.ShouldBlock("https://www.googletagmanager.com/gtm.js", "") {
+		t.Error("ads are blocked while the ad blocker is off")
+	}
+}
+
+func TestAnEditedConfigFileIsLoaded(t *testing.T) {
+	d, pod := startDolphin(t, t.TempDir(), "")
+	d.handleFocus()
+	d.handleSetting("name=theme&value=light")
+	d.handleURLChange(1, "https://a.com/")
+	d.handleAction("zoom_in")
+	applied := len(pod.applied)
+	d.handleFocus()
+	if len(pod.applied) != applied {
+		t.Error("the file is loaded again after Dolphin wrote it itself")
+	}
+	writeFile(t, d.cove.ConfigFile(), "adblock = no\ntheme = dark\n")
+	writeFile(t, d.cove.BookmarksFile(), "new https://new.com\n")
+	d.handleFocus()
+	if d.tide.Look.Theme != "dark" || d.tabs[0].zoom != config.NormalZoom || d.buoys["new"] != "https://new.com" {
+		t.Errorf("theme %s, zoom %d, bookmarks %v", d.tide.Look.Theme, d.tabs[0].zoom, d.buoys)
+	}
+	writeFile(t, d.cove.ConfigFile(), "adblock = no\ntheme = pink\n")
+	d.handleFocus()
+	if last := pod.messages[len(pod.messages)-1]; !strings.Contains(last, "line 2: theme must be") || d.tide.Look.Theme != "system" {
+		t.Errorf("message %q, theme %s", last, d.tide.Look.Theme)
 	}
 }
 

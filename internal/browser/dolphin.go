@@ -17,9 +17,8 @@ type Dolphin struct {
 	tide       config.Tide
 	buoys      map[string]string
 	skimmer    *blocker.Skimmer
-	blocks     string
+	blocks     blocker.BlockList
 	updating   bool
-	letterKeys bool
 	pod        engine.Pod
 	startURL   string
 	pages      string
@@ -33,7 +32,8 @@ type Dolphin struct {
 	lastDownload    int
 
 	failedAddress string
-	look          config.Look
+
+	configSeen, buoysSeen config.Stamp
 }
 
 func New(startURL string) (*Dolphin, error) {
@@ -53,34 +53,18 @@ func New(startURL string) (*Dolphin, error) {
 		go skimmer.Blocked()
 	}
 	d := &Dolphin{
+		configSeen: config.StampOf(cove.ConfigFile()),
+		buoysSeen:  config.StampOf(cove.BookmarksFile()),
+
 		cove:     cove,
 		tide:     tide,
 		buoys:    buoys,
 		skimmer:  skimmer,
-		blocks:   blocks.ID,
+		blocks:   blocks,
 		startURL: startURL,
-		look:     tide.Look,
 
-		letterKeys: tide.LetterKeys,
-		session:    loadSession(cove.SessionFile()),
-		pages:      engine.PagePrefix + strings.ToLower(rand.Text()) + "/",
-	}
-
-	opts := engine.PodOptions{
-		DataDir:       cove.EngineDataDir(),
-		WindowState:   d.session.Window,
-		Look:          tide.Look,
-		Shortcuts:     tide.ShortcutList(),
-		SaveHistory:   tide.SaveHistory,
-		Cookies:       tide.Cookies,
-		FiltersDir:    cove.FiltersDir(),
-		BlockList:     blocks,
-		RequiresHTTPS: func(url string) bool { return d.skimmer.RequiresHTTPS(url) },
-		ShouldBlock:   func(url, pageURL string) bool { return d.skimmer.ShouldBlock(url, pageURL) },
-		KeyScript:     func(send string) string { return keyScript(tide, send) },
-		PageScript:    blocker.PageScript(tide),
-		Pages:         d.pages,
-		Page:          d.page,
+		session: loadSession(cove.SessionFile()),
+		pages:   engine.PagePrefix + strings.ToLower(rand.Text()) + "/",
 	}
 
 	whistles := engine.Whistles{
@@ -98,18 +82,41 @@ func New(startURL string) (*Dolphin, error) {
 		OnDownload:    d.handleDownload,
 		OnDownloadEnd: d.handleDownloadEnd,
 		OnQuit:        d.handleQuit,
+		OnFocus:       d.handleFocus,
 
 		OnModeChange:    d.handleModeChange,
 		OnLoadingChange: d.handleLoadingChange,
 		OnZoomChange:    d.handleZoomChange,
 	}
 
-	pod, err := engine.NewPod(opts, whistles)
+	pod, err := engine.NewPod(d.options(), whistles)
 	if err != nil {
 		return nil, err
 	}
 	d.pod = pod
 	return d, nil
+}
+
+func (d *Dolphin) options() engine.PodOptions {
+	tide := d.tide
+	return engine.PodOptions{
+		DataDir:       d.cove.EngineDataDir(),
+		WindowState:   d.session.Window,
+		Look:          tide.Look,
+		Shortcuts:     tide.ShortcutList(),
+		SaveHistory:   tide.SaveHistory,
+		Cookies:       tide.Cookies,
+		FiltersDir:    d.cove.FiltersDir(),
+		BlockList:     d.blocks,
+		RequiresHTTPS: func(url string) bool { return d.skimmer.RequiresHTTPS(url) },
+		ShouldBlock:   func(url, pageURL string) bool { return d.skimmer.ShouldBlock(url, pageURL) },
+		KeyScript:     func(send string) string { return keyScript(tide, send) },
+		KeyChange:     func(send string) string { return keyChange(tide, send) },
+		PageScript:    blocker.PageScript(tide),
+		LookChange:    lookChange(tide.Look),
+		Pages:         d.pages,
+		Page:          d.page,
+	}
 }
 
 func (d *Dolphin) Run() {
@@ -127,9 +134,7 @@ func (d *Dolphin) handleReady() {
 	} else if err := trimHistory(d.cove.HistoryFile()); err != nil {
 		fmt.Fprintln(os.Stderr, "dolphin: history error:", err)
 	}
-	if blocker.WantsDownload(d.cove.FiltersDir(), d.tide) {
-		d.updateFilters()
-	}
+	d.followFilters()
 	if d.startURL != "" {
 		d.handleSubmitURL(d.startURL)
 	} else if !restored {
@@ -203,6 +208,7 @@ func (d *Dolphin) saveBookmark(name string) {
 		return
 	}
 	d.buoys[name] = url
+	d.buoysSeen = config.StampOf(d.cove.BookmarksFile())
 	d.showURL()
 	d.pod.ShowMessage("Bookmarked as "+name, false)
 }

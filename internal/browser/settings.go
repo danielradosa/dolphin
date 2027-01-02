@@ -14,11 +14,6 @@ import (
 	"dolphin/internal/config"
 )
 
-var needsRestart = []string{
-	"adblock", "update_filters", "cookies", "allow_ads", "blocklist", "letter_keys", "bind",
-	"theme", "font", "font_size", "color", "shortcut",
-}
-
 type settingOption struct{ Value, Label string }
 
 type setting struct {
@@ -100,24 +95,50 @@ func (d *Dolphin) handleSetting(query string) {
 	if err == nil {
 		err = config.SaveSetting(d.cove.ConfigFile(), form.Get("name"), form.Get("value"))
 	}
-	var tide config.Tide
-	if err == nil {
-		tide, err = config.LoadTide(d.cove.ConfigFile())
-	}
 	if err != nil {
 		d.pod.ShowMessage("Not saved: "+err.Error(), true)
 		return
 	}
+	d.loadConfig("Saved")
+}
+
+func (d *Dolphin) handleFocus() {
+	if config.StampOf(d.cove.ConfigFile()) != d.configSeen {
+		d.loadConfig("Your config file is loaded again")
+	}
+	if seen := config.StampOf(d.cove.BookmarksFile()); seen != d.buoysSeen {
+		d.buoysSeen = seen
+		if buoys, err := config.LoadBuoys(d.cove.BookmarksFile()); err == nil {
+			d.buoys = buoys
+		}
+	}
+}
+
+func (d *Dolphin) loadConfig(news string) {
+	d.configSeen = config.StampOf(d.cove.ConfigFile())
+	tide, problems, err := config.CheckTide(d.cove.ConfigFile())
+	if err != nil {
+		d.pod.ShowMessage("The config file cannot be read: "+err.Error(), true)
+		return
+	}
+	d.useTide(tide)
+	if len(problems) > 0 {
+		d.pod.ShowMessage("Config file, "+problems[0], true)
+	} else {
+		d.pod.ShowMessage(news, false)
+	}
+	d.followFilters()
+}
+
+func (d *Dolphin) useTide(tide config.Tide) {
 	d.tide, d.skimmer.Tide = tide, tide
+	d.pod.Apply(d.options())
 	d.zoomTabs()
+	d.showTabs()
+	d.showURL()
 	d.rememberTabs()
 	if !tide.SaveHistory {
 		d.forgetVisits()
 		d.forgetDownloads()
 	}
-	if slices.Contains(needsRestart, form.Get("name")) {
-		d.pod.ShowMessage("Saved. Restart Dolphin to use it", false)
-		return
-	}
-	d.pod.ShowMessage("Saved", false)
 }

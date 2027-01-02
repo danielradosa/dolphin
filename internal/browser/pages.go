@@ -2,6 +2,7 @@ package browser
 
 import (
 	"embed"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"maps"
@@ -20,13 +21,8 @@ import (
 var pageFiles embed.FS
 
 var pageTemplates = template.Must(template.New("").
-	Funcs(template.FuncMap{"look": func() pageLook { return pageLook{} }}).
+	Funcs(template.FuncMap{"look": func() template.CSS { return "" }}).
 	ParseFS(pageFiles, "pages/*.html"))
-
-type pageLook struct {
-	Scheme, Font, Small, Big template.CSS
-	Colors                   map[string]config.Shade
-}
 
 type bookmark struct{ Name, Address, Link string }
 
@@ -68,7 +64,7 @@ var problems = map[string]problem{
 	"unsafe":    {Title: "The connection is not safe", Text: "HOST could not prove that it is the real site, so Dolphin did not open it."},
 	"http_only": {Title: "This site has no https", Text: "HOST only answered over http, where others on the network can read along, so Dolphin did not open it."},
 	"blocked": {Title: "Blocked by the ad blocker", Text: "HOST is on your block list.",
-		Fix: "To open it anyway, type dolphin:settings in the address bar, add HOST to \"Sites that may show ads\" and restart Dolphin."},
+		Fix: "To open it anyway, type dolphin:settings in the address bar, add HOST to \"Sites that may show ads\" and try again when the ad blocker is ready."},
 	"no_file": {Title: "File not found", Text: "There is no file at this address. It may have been moved or deleted."},
 	"crashed": {Title: "This page crashed", Text: "The web engine stopped while showing it."},
 	"other":   {Title: "This page did not open", Text: "HOST could not be shown."},
@@ -99,7 +95,7 @@ func (d *Dolphin) page(address string) string {
 func (d *Dolphin) startPage() startPage {
 	page := startPage{
 		NoSearch:  d.tide.DefaultSearch == "",
-		NoFilters: d.tide.Adblock && d.blocks == "" && !d.updating,
+		NoFilters: d.tide.Adblock && d.blocks.ID == "" && !d.updating,
 	}
 	for _, name := range slices.Sorted(maps.Keys(d.buoys)) {
 		address := d.buoys[name]
@@ -194,26 +190,27 @@ func colorScheme(look config.Look) string {
 	return look.Theme
 }
 
-func (d *Dolphin) pageLook() pageLook {
+func lookOf(look config.Look) string {
 	font := `"Segoe UI", system-ui, sans-serif`
-	if d.look.Font != "" {
-		font = `"` + d.look.Font + `", ` + font
+	if look.Font != "" {
+		font = `"` + look.Font + `", ` + font
 	}
-	size := func(pixels float64) template.CSS {
-		return template.CSS(fmt.Sprintf("%.4gpx", pixels*float64(d.look.Size)/config.NormalSize))
+	scale := float64(look.Size) / config.NormalSize
+	css := fmt.Sprintf("color-scheme: %s; --font: %s; --small: %.4gpx; --big: %.4gpx;", colorScheme(look), font, 12*scale, 13*scale)
+	for _, part := range config.ColorNames {
+		css += fmt.Sprintf(" --%s: light-dark(%s, %s);", part, look.Colors[part].Light, look.Colors[part].Dark)
 	}
-	return pageLook{
-		Scheme: template.CSS(colorScheme(d.look)),
-		Font:   template.CSS(font),
-		Small:  size(12),
-		Big:    size(13),
-		Colors: d.look.Colors,
-	}
+	return css
+}
+
+func lookChange(look config.Look) string {
+	css, _ := json.Marshal(lookOf(look))
+	return "document.documentElement.style.cssText = " + string(css)
 }
 
 func (d *Dolphin) render(name string, data any) string {
 	var page strings.Builder
-	pages := template.Must(pageTemplates.Clone()).Funcs(template.FuncMap{"look": d.pageLook})
+	pages := template.Must(pageTemplates.Clone()).Funcs(template.FuncMap{"look": func() template.CSS { return template.CSS(lookOf(d.tide.Look)) }})
 	if err := pages.ExecuteTemplate(&page, name, data); err != nil {
 		fmt.Fprintln(os.Stderr, "dolphin: page error:", err)
 		return ""

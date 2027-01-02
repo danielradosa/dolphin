@@ -82,6 +82,7 @@ const (
 	wmDestroy       = 0x0002
 	wmMove          = 0x0003
 	wmSize          = 0x0005
+	wmActivate      = 0x0006
 	wmSetFocus      = 0x0007
 	wmPaint         = 0x000F
 	wmEraseBkgnd    = 0x0014
@@ -337,10 +338,6 @@ func loadIcon(hInstance, metric uintptr) uintptr {
 }
 
 func (p *winPod) createURLEdit(hInstance uintptr) {
-	p.smallFont = p.createFont(12, regularWeight)
-	p.modeFont = p.createFont(12, mediumWeight)
-	p.addressFont = p.createFont(13, regularWeight)
-
 	class, _ := windows.UTF16PtrFromString("EDIT")
 	p.urlEdit, _, _ = createWindowExW.Call(
 		0, uintptr(unsafe.Pointer(class)), 0,
@@ -348,7 +345,53 @@ func (p *winPod) createURLEdit(hInstance uintptr) {
 		0, 0, 0, 0,
 		p.hwnd, idURLEdit, hInstance, 0,
 	)
+	p.makeFonts()
+}
+
+func (p *winPod) makeFonts() {
+	old := []uintptr{p.smallFont, p.modeFont, p.addressFont}
+	p.smallFont = p.createFont(12, regularWeight)
+	p.modeFont = p.createFont(12, mediumWeight)
+	p.addressFont = p.createFont(13, regularWeight)
 	sendMessageW.Call(p.urlEdit, wmSetFont, p.addressFont, 1)
+	for _, font := range old {
+		if font != 0 {
+			deleteObject.Call(font)
+		}
+	}
+}
+
+func (p *winPod) Apply(opts PodOptions) {
+	old := p.opts
+	p.opts = opts
+	p.shortcuts = shortcutKeys(opts.Shortcuts)
+	restyled := !opts.Look.Equal(old.Look)
+	if restyled {
+		p.makeFonts()
+		p.applyTheme()
+		p.layout()
+	}
+	for _, t := range p.tabs {
+		if !t.ready {
+			continue
+		}
+		if restyled && strings.HasPrefix(t.url, opts.Pages) {
+			t.run(opts.LookChange, nil)
+		}
+		if script := p.scriptFor(t); script != t.script {
+			t.removeScript()
+			t.addScript(script, func() {})
+			t.run(opts.KeyChange(p.sendFrom(t)), nil)
+		}
+	}
+}
+
+func (p *winPod) sendFrom(t *winTab) string {
+	return fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window)), () => {}, %s", t.keyPrefix, exposeMode)
+}
+
+func (p *winPod) scriptFor(t *winTab) string {
+	return p.opts.KeyScript(p.sendFrom(t)) + p.opts.PageScript
 }
 
 func (p *winPod) dpiScale(px int32) int32 {
@@ -426,6 +469,10 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			activePod.repaint()
 		}
 		return 0
+	case wmActivate:
+		if activePod != nil && activePod.ready && wParam&0xFFFF != 0 {
+			activePod.later(activePod.whistles.OnFocus)
+		}
 	case wmMove:
 		if activePod != nil && activePod.active != nil && activePod.active.ready {
 			_ = activePod.active.browser.NotifyParentWindowPositionChanged()
@@ -654,12 +701,7 @@ func (p *winPod) setUp(t *winTab) {
 		p.later(func() { p.whistles.OnTabClosed(t.id) })
 	})
 
-	if p.opts.KeyScript == nil {
-		p.finishSetUp(t)
-		return
-	}
-	send := fmt.Sprintf("(open => action => { open(%q + action); })(window.open.bind(window)), () => {}, %s", t.keyPrefix, exposeMode)
-	t.addScript(p.opts.KeyScript(send)+p.opts.PageScript, func() {
+	t.addScript(p.scriptFor(t), func() {
 		if t.view == view {
 			p.finishSetUp(t)
 		}

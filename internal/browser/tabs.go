@@ -163,7 +163,7 @@ func (d *Dolphin) showStatus() {
 		side = fmt.Sprintf("%d of %d", d.activeTab+1, len(d.tabs))
 	}
 	mode := ""
-	if d.letterKeys {
+	if d.tide.LetterKeys {
 		mode = modeNames[tab.mode]
 	}
 	d.pod.SetStatus(mode, side, tab.zoom)
